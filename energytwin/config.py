@@ -73,6 +73,9 @@ class Settings:
     mistral_api_key: str = field(default_factory=lambda: _env("MISTRAL_API_KEY"))
     orchestrator_model: str = field(default_factory=lambda: _env("MISTRAL_ORCHESTRATOR_MODEL", "mistral-large-4-0"))
     subagent_model: str = field(default_factory=lambda: _env("MISTRAL_SUBAGENT_MODEL", "mistral-small-latest"))
+    # Large 4 reasons before it answers and accepts low / medium / high. Left unset it behaved like
+    # "high" here: about 20,000 hidden output tokens and two minutes for one short briefing.
+    reasoning_effort: str = field(default_factory=lambda: _env("MISTRAL_REASONING_EFFORT", "low"))
     # USD per million tokens, used for the per-run cost. Large 4 list price on 2026-12-05.
     price_in_per_m: float = field(default_factory=lambda: _env_float("MISTRAL_PRICE_IN_PER_M", 0.7))
     price_out_per_m: float = field(default_factory=lambda: _env_float("MISTRAL_PRICE_OUT_PER_M", 2.1))

@@ -36,8 +36,8 @@ Everything in `energytwin/`, `sql/`, `web/` and `tests/` was written on December
 | Planner and Drafter: maintenance windows, load shifts, extra capacity, each with q50 and q90 figures | Working |
 | Decision record and human approval (recorded only, nothing is executed) | Working |
 | 3D twin and API | Working with real forecasts |
-| Mistral Large 4 orchestrator (tool calls) and LLM Drafter | Written, **not yet run with an API key** |
-| Langfuse tracing, scores and cost per run | Written, **not yet run with keys** |
+| Mistral Large 4 orchestrator (tool calls) and LLM Drafter | Working, run with `mistral-large-4-0` |
+| Langfuse tracing, scores and cost per run | Working, checked by reading the traces and scores back through the Langfuse API |
 | Weather covariates | Table and code path exist, **no weather loaded yet** |
 | Solar and wind forecasts, battery dispatch | **Not implemented** (see Scope and limits) |
 
@@ -59,6 +59,8 @@ uv run pytest
 - Without `MISTRAL_API_KEY`, or with `run --offline`, the agents run in a fixed order and the briefing
   comes from a template. Without Langfuse keys nothing is traced.
 - `TIMESTRAL_MODEL` selects the model size. The first forecast downloads the weights.
+- `MISTRAL_REASONING_EFFORT` (`low`, `medium`, `high`) defaults to `low`. Mistral Large 4 reasons before it
+  answers, and left unset it took 205 s and $0.080 for the run that takes 48 s and $0.024 at `low`.
 
 ## Backtest results
 
@@ -128,6 +130,22 @@ energytwin.agent_decisions  -->  3D twin  -->  human approves or rejects (record
 Example, forecast origin 2019-08-08 (the week ERCOT set its then all-time demand record), offline run with Timestral-28M:
 the Critic blocks because the q90 is above the record in Coast (by up to 386 MW), Far West and West,
 the plan shifts that load into the early-morning hours, and the re-check passes. For origin 2018-07-16 the verdict is `APPROVED`.
+
+### What one run costs and what Langfuse holds
+
+Measured on December 5, 2026 for origin 2019-08-08 with `mistral-large-4-0` (reasoning effort `low`) and
+Timestral-28M on a laptop CPU, embedded ClickHouse:
+
+- 6 LLM calls (5 orchestrator turns, 1 Drafter briefing), 14,583 input and 6,658 output tokens, **$0.024**.
+- **48 s** end to end. The Drafter briefing is 33 s of that, the Timestral forecast 2.6 s, the Critic 3.4 s.
+- One Langfuse trace per run with 21 nested observations: every orchestrator turn with its prompt, reasoning,
+  tool call, tokens and cost, the four agents, every ClickHouse query, the Timestral forecast and the
+  pandapower checks.
+- Scores on each run: `critic_blocked`, `grid_safety_compliance` (1 when every Critic check passes with the
+  plan applied), `run_cost_usd`, and `human_approved` once a person decides.
+- Scores on each backtest: `backtest_wape`, `backtest_wape_improvement`, `uncertainty_calibration`.
+- If the Mistral API fails, the agents run in the fixed order, the briefing comes from the template, and the
+  failed call is logged in the trace as an error.
 
 ## Scope and limits
 

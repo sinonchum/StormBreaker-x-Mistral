@@ -138,11 +138,21 @@ def _mistral(s: Settings) -> Any:
 
 def llm_chat(s: Settings, state: RunState, name: str, model: str, messages: list[dict], tools: list[dict] | None = None) -> Any:
     """One Mistral chat completion, traced as a Langfuse generation with tokens and cost."""
-    with tracing.span(name, as_type="generation", model=model, input=messages) as gen:
-        kwargs: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.2}
+    params: dict[str, Any] = {"temperature": 0.2}
+    if s.reasoning_effort:
+        params["reasoning_effort"] = s.reasoning_effort
+    with tracing.span(name, as_type="generation", model=model, input=messages, model_parameters=dict(params)) as gen:
+        kwargs: dict[str, Any] = {"model": model, "messages": messages, **params}
         if tools:
             kwargs.update(tools=tools, tool_choice="auto", parallel_tool_calls=False)
-        response = _mistral(s).chat.complete(**kwargs)
+        try:
+            response = _mistral(s).chat.complete(**kwargs)
+        except Exception as exc:
+            if "reasoning_effort" not in kwargs or "reasoning_effort" not in str(exc):
+                raise
+            # A model without adjustable reasoning rejects the parameter: call it again without.
+            kwargs.pop("reasoning_effort")
+            response = _mistral(s).chat.complete(**kwargs)
         message = response.choices[0].message
         tokens_in = int(getattr(response.usage, "prompt_tokens", 0) or 0)
         tokens_out = int(getattr(response.usage, "completion_tokens", 0) or 0)
@@ -156,7 +166,7 @@ def llm_chat(s: Settings, state: RunState, name: str, model: str, messages: list
             {"name": call.function.name, "arguments": call.function.arguments} for call in (message.tool_calls or [])
         ]
         gen.update(
-            output={"content": message.content, "tool_calls": tool_calls},
+            output={"content": _text(message.content), "reasoning": _reasoning(message.content), "tool_calls": tool_calls},
             usage_details={"input_tokens": tokens_in, "output_tokens": tokens_out},
             cost_details={"input": cost_in, "output": cost_out, "total": cost_in + cost_out},
         )
@@ -174,6 +184,20 @@ def _text(content: Any) -> str:
         text = getattr(chunk, "text", None) or (chunk.get("text") if isinstance(chunk, dict) else None)
         if text:
             parts.append(text)
+    return "".join(parts).strip()
+
+
+def _reasoning(content: Any) -> str:
+    """The model's reasoning, which a reasoning model returns as separate chunks before the answer."""
+    if content is None or isinstance(content, str):
+        return ""
+    parts = []
+    for chunk in content:
+        thinking = getattr(chunk, "thinking", None) or (chunk.get("thinking") if isinstance(chunk, dict) else None)
+        if isinstance(thinking, str):
+            parts.append(thinking)
+        else:
+            parts.extend(_text([piece]) for piece in thinking or [])
     return "".join(parts).strip()
 
 
