@@ -9,10 +9,13 @@
 
 **EnergyTwin AI** turns probabilistic grid forecasts into physically verified operational decisions before overloads occur.
 
-- **Data at Scale (ClickHouse Cloud — 48.87M+ rows):**
-  - `energytwin.ercot_hourly`: 1,238,976 rows — hourly load across 8 Texas weather zones (2004–2021)
+- **Data at Scale (Unified ClickHouse Cloud — 48.87M+ rows across 9 tables in `energytwin`):**
+  - `energytwin.ercot_hourly`: 1,238,832 clean rows — hourly load across 8 Texas weather zones (2004–2021)
   - `energytwin.wind_farms_hourly`: 2,380,986 rows — 337 wind farms (2019–2020)
   - `energytwin.solar_1h`: 45,254,160 rows — 5,166 US solar plants (2006)
+  - `energytwin.eia_fuel_mix`: 2,085 rows — live 2026 ERCOT hourly fuel mix (incl. Battery Storage, Solar, Wind, Gas)
+  - `energytwin.eia_load`: 169 rows — live 2026 ERCOT hourly load & official EIA load forecast
+  - `energytwin.eia_gas_prices`: 2 rows — live 2026 Natural Gas spot prices
   - Output tables: `energytwin.forecasts`, `energytwin.backtest_runs`, `energytwin.agent_decisions`
 - **Probabilistic Forecasting (Timestral):** Zero-shot quantile forecasts (`q10`–`q90`) with held-out backtests benchmarked against seasonal naive baselines and transparent miss analysis.
 - **Multi-Agent Orchestration (Mistral Large 4):**
