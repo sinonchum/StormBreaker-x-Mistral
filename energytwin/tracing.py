@@ -80,6 +80,11 @@ def trace(name: str, session_id: str | None = None, metadata: dict | None = None
         log.warning("Langfuse attributes not set: %s", exc)
         attributes = contextlib.ExitStack()
     with attributes, span(name, **kwargs) as root:
+        try:
+            if hasattr(lf, "set_current_trace_as_public"):
+                lf.set_current_trace_as_public()
+        except Exception as exc:  # pragma: no cover
+            log.warning("Langfuse set_current_trace_as_public failed: %s", exc)
         yield root
 
 
