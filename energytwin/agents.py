@@ -115,6 +115,7 @@ class RunState:
     critic: dict | None = None
     summary: str = ""
     final_text: str = ""
+    llm_error: str = ""  # set when the Mistral orchestrator failed and the fixed-order path finished the run
     usage: dict = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "llm_calls": 0})
 
     def done(self, agent: str) -> bool:
@@ -410,11 +411,37 @@ def orchestrate(state: RunState, db: Database, s: Settings, use_llm: bool) -> No
                 messages.append({"role": "tool", "name": call.function.name, "tool_call_id": call.id, "content": json.dumps(result, default=str)})
     except Exception as exc:
         log.warning("Orchestrator LLM failed, finishing the run deterministically: %s", exc)
+        state.llm_error = type(exc).__name__
         state.steps.append({"agent": "orchestrator", "summary": f"LLM error, deterministic fallback: {type(exc).__name__}"})
 
     _finish_missing_steps(state, db, s, use_llm)
     if not state.final_text:
         state.final_text = state.summary
+
+
+def orchestrator_label(s: Settings, use_llm: bool, state: RunState) -> str:
+    """What actually orchestrated the run. Never claims Mistral when the fixed-order path ran."""
+    if not use_llm:
+        return "deterministic-fallback (offline)" if s.mistral_enabled else "deterministic-fallback (no MISTRAL_API_KEY)"
+    if state.llm_error:
+        return f"deterministic-fallback (mistral error: {state.llm_error})"
+    return s.orchestrator_model
+
+
+def uncertainty_attached(actions: list[dict]) -> int:
+    """1 when every action needing a decision (all but maintenance) carries both a q50 and a q90 MW figure."""
+    def has(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value)
+
+    return int(all(has(a.get("mw_q50")) and has(a.get("mw_q90")) for a in actions if a.get("type") != "schedule_maintenance"))
+
+
+def backtest_wape_improvement(backtest: dict[str, dict]) -> float | None:
+    """1 - WAPE / seasonal-naive WAPE of the latest stored backtest (same formula as backtest.py), or None."""
+    overall = backtest.get("ALL")
+    if not overall or not overall.get("naive_wape"):
+        return None
+    return 1.0 - float(overall["wape"]) / float(overall["naive_wape"])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -535,6 +562,12 @@ def run_pipeline(
         resolves = state.critic.get("with_plan", {}).get("resolves_all", True)
         tracing.score_trace("critic_blocked", 1.0 if state.critic["verdict"] == "BLOCKED_FOR_HUMAN" else 0.0, comment="; ".join(state.critic["reasons"])[:500] or None)
         tracing.score_trace("grid_safety_compliance", 1.0 if resolves else 0.0, comment="1 when every Critic check passes once the proposed plan is applied")
+        orchestrator = orchestrator_label(s, use_llm, state)
+        needing = [a for a in state.actions if a.get("type") != "schedule_maintenance"]
+        tracing.score_trace("uncertainty_attached", uncertainty_attached(state.actions), comment=f"{len(needing)} action(s) needing a decision checked for q50 and q90 MW figures")
+        improvement = backtest_wape_improvement(state.backtest)
+        if improvement is not None:
+            tracing.score_trace("backtest_wape_improvement", improvement, comment=f"latest backtest {state.backtest['ALL'].get('run_id')}: 1 - WAPE / seasonal-naive WAPE")
         tracing.score_trace("run_cost_usd", cost, comment=f"{state.usage['llm_calls']} LLM calls, {state.usage['input_tokens']} in / {state.usage['output_tokens']} out tokens")
 
         twin = build_twin(
@@ -552,6 +585,7 @@ def run_pipeline(
             trace={"langfuse_trace_id": trace_id or None, "langfuse_url": tracing.trace_url(trace_id), "cost_usd": cost, "latency_ms": latency_ms},
             steps=state.steps,
         )
+        twin["orchestrator"] = {"model": orchestrator, "llm_used": use_llm and not state.llm_error}
         now = dt.datetime.now(dt.timezone.utc)
         db.insert_rows(
             "agent_decisions",
@@ -563,7 +597,7 @@ def run_pipeline(
                     "updated_at": now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
                     "question": question,
                     "origin": fmt_ts(origin),
-                    "orchestrator_model": s.orchestrator_model if use_llm else "offline",
+                    "orchestrator_model": orchestrator,
                     "orchestrator_plan": json.dumps(state.steps),
                     "actions": json.dumps(state.actions),
                     "summary": state.final_text or state.summary,
