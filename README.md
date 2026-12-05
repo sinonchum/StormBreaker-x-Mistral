@@ -1,7 +1,29 @@
-# Ocean's 5 x Mistral
+# StormBreaker x Mistral — EnergyTwin AI
 
-Ahead of Time: A Hackathon by Mistral and ClickHouse · Paris, 5 December 2026
+**Ahead of Time: A Hackathon by Mistral and ClickHouse · Paris, December 5, 2026**
+**Track 3 — The Plant Room**
 
-- [赛道选择分析（中 / EN / FR）](docs/track-analysis.md)
+> An agentic grid digital twin that forecasts multi-zone load, solar, and wind with **Timestral** in **ClickHouse**, validates physical grid constraints with **pandapower**, and prescribes human-approved dispatch and maintenance actions via **Mistral Large 4**.
 
-The rubric and track details come from the event slides. The track comparison is the team's own assessment.
+## Overview
+
+**EnergyTwin AI** turns probabilistic grid forecasts into physically verified operational decisions before overloads occur.
+
+- **Data at Scale (ClickHouse Cloud — 48.87M+ rows):**
+  - `energytwin.ercot_hourly`: 1,238,976 rows — hourly load across 8 Texas weather zones (2004–2021)
+  - `energytwin.wind_farms_hourly`: 2,380,986 rows — 337 wind farms (2019–2020)
+  - `energytwin.solar_1h`: 45,254,160 rows — 5,166 US solar plants (2006)
+  - Output tables: `energytwin.forecasts`, `energytwin.backtest_runs`, `energytwin.agent_decisions`
+- **Probabilistic Forecasting (Timestral):** Zero-shot quantile forecasts (`q10`–`q90`) with held-out backtests benchmarked against seasonal naive baselines and transparent miss analysis.
+- **Multi-Agent Orchestration (Mistral Large 4):**
+  - **Orchestrator (Mistral Large 4):** Plans investigation, delegates steps, synthesizes final prescription.
+  - **Data Agent:** Queries historical load, generation, and anomalies directly from ClickHouse via SQL.
+  - **Forecast Agent:** Generates Timestral quantile forecasts and persists all outputs + backtest metrics to ClickHouse.
+  - **Critic Agent (pandapower):** Runs AC power-flow checks (line loading & bus voltage limits) and inspects forecast uncertainty width — **genuinely blocking** unsafe dispatch plans and escalating to **Human-in-the-loop** approval.
+  - **Drafter Agent:** Produces operator-ready maintenance, load-shifting, and battery dispatch orders with `q50` / `q90` uncertainty ranges attached.
+- **Observability & Evaluation (Langfuse):** Full end-to-end trace of every prompt, SQL query, tool call, pandapower check, scored evaluation (backtest WAPE/MAE + physical constraint compliance), and per-run USD cost.
+
+## Documentation
+
+- [Project Proposal & Architecture](docs/project-proposal.md)
+- [Track Selection Analysis (EN / FR / ZH)](docs/track-analysis.md)
