@@ -77,7 +77,8 @@ export function createScene(container, labelLayer, onSelect) {
   // A slow orbit until the operator first touches the scene.
   controls.autoRotate = true;
   controls.autoRotateSpeed = 0.35;
-  const stopOrbit = () => { controls.autoRotate = false; };
+  let fly = null; // camera move towards a selected gauge: { target, dist }
+  const stopOrbit = () => { controls.autoRotate = false; fly = null; };
   canvas.addEventListener('pointerdown', stopOrbit);
   canvas.addEventListener('wheel', stopOrbit, { passive: true });
 
@@ -327,11 +328,17 @@ export function createScene(container, labelLayer, onSelect) {
     setSun(stamp.length >= 13 && Number.isFinite(hourOfDay) ? hourOfDay : 12);
   }
 
-  function select(id) {
+  // `focus` also turns the camera towards the gauge and moves in; any drag or scroll cancels the move.
+  function select(id, focus = false) {
     selectedId = id;
     for (const c of cols) {
       c.halo.visible = c.id === id;
       c.label.classList.toggle('selected', c.id === id);
+    }
+    const c = focus && cols.find((col) => col.id === id);
+    if (c) {
+      controls.autoRotate = false;
+      fly = { target: new THREE.Vector3(c.root.position.x * 0.75, 1.3, c.root.position.z * 0.75), dist: 11.5 };
     }
   }
 
@@ -376,6 +383,12 @@ export function createScene(container, labelLayer, onSelect) {
   function frame() {
     requestAnimationFrame(frame);
     const time = clock.getElapsedTime();
+    if (fly) {
+      const offset = camera.position.clone().sub(controls.target), d = offset.length();
+      controls.target.lerp(fly.target, 0.07);
+      camera.position.copy(controls.target).add(offset.setLength(d + (fly.dist - d) * 0.07));
+      if (controls.target.distanceTo(fly.target) < 0.01 && Math.abs(d - fly.dist) < 0.02) fly = null;
+    }
     controls.update();
     sun.position.lerp(light.position, LIGHT_EASE);
     sun.color.lerp(light.color, LIGHT_EASE);
@@ -414,7 +427,12 @@ export function createScene(container, labelLayer, onSelect) {
       v.set(c.root.position.x, Math.max(H, c.h90) + 0.3, c.root.position.z).project(camera);
       const visible = v.z > -1 && v.z < 1;
       c.label.style.display = visible ? '' : 'none';
-      if (visible) c.label.style.transform = `translate(${((v.x + 1) / 2) * width}px, ${((1 - v.y) / 2) * height}px) translate(-50%, -100%)`;
+      if (!visible) continue;
+      // The selected label carries the zone card: keep the whole card inside the scene.
+      const sel = c.id === selectedId, lw = sel ? c.label.offsetWidth : 0, lh = sel ? c.label.offsetHeight : 0;
+      const x = sel ? Math.min(Math.max(((v.x + 1) / 2) * width, lw / 2 + 8), width - lw / 2 - 8) : ((v.x + 1) / 2) * width;
+      const y = Math.max(((1 - v.y) / 2) * height, lh + 8);
+      c.label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
     }
   }
   frame();

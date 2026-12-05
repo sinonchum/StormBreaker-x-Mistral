@@ -107,6 +107,14 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .zone-label.blocked span::after { content: " \25B2"; font-size: 9px; } /* not colour alone: a mark for "above record" */
 .zone-label.warn span::after { content: " \25CF"; font-size: 7px; vertical-align: 1px; }
 .zone-label.selected { border-color: rgba(255, 255, 255, 0.7); background: rgba(30, 40, 54, 0.9); z-index: 1; }
+#zone-card { min-width: 190px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); text-align: left; }
+.zc-row { display: flex; justify-content: space-between; gap: 14px; line-height: 1.55; }
+.zc-row em { font-style: normal; color: var(--muted); }
+.zc-row strong { font-weight: 600; }
+.zc-row .bad { color: var(--blocked-text); }
+.zc-row .good { color: var(--ok); }
+.zc-note { margin-top: 2px; color: var(--ok); font-size: 10.5px; text-align: center; }
+.zone-label.selected { padding: 8px 12px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
 #scene-msg { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--warn); }
 
 /* Floating legend (top left) */
@@ -125,6 +133,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
   border: 1px solid var(--line); border-radius: 12px; background: rgba(14, 19, 27, 0.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   color: var(--muted); line-height: 1.55;
 }
+#view-note { position: absolute; right: 16px; top: 16px; z-index: 3; padding: 6px 12px; background: rgba(13, 60, 55, 0.85); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+
 /* Week strip and time scrubber, under the scene */
 #timebar { flex: none; margin: 0 4px 2px 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .tb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; }
