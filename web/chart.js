@@ -113,7 +113,7 @@ export function drawChart(canvas, zone, selIdx, spans = []) {
     ctx.fillStyle = '#f87171';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
-    ctx.fillText('design peak', x1 - 2, Y(peak) + 2);
+    ctx.fillText('record load', x1 - 2, Y(peak) + 2);
   }
 
   // Strip along the bottom marking warn / blocked hours.

@@ -16,13 +16,13 @@
 </head>
 <body class="loading">
   <header>
-    <h1>EnergyTwin AI - Texas grid week-ahead twin</h1>
+    <h1><i class="brand-mark" aria-hidden="true"></i>EnergyTwin AI<span class="sub">Texas grid, week ahead</span></h1>
     <div id="meta"></div>
     <span id="mock-badge" class="badge mock" hidden>MOCK DATA</span>
   </header>
 
   <div id="whatif-banner" hidden>
-    <strong>WHAT-IF (not saved)</strong>
+    <strong>TEST (not saved)</strong>
     <span id="whatif-text"></span>
     <button id="banner-reset" type="button">Reset</button>
   </div>
@@ -35,26 +35,69 @@
         <div id="labels"></div>
         <div id="scene-msg" hidden></div>
         <div id="legend">
-          <span><i class="dot ok"></i>ok</span>
-          <span><i class="dot warn"></i>warn</span>
-          <span><i class="dot blocked"></i>blocked</span>
-          <span class="muted">Solid column: median (q50) as a share of design peak. Translucent top: up to q90. White ring: design peak.
-            Drag to rotate, scroll to zoom, click a column to select a zone.</span>
+          <span><i class="dot ok"></i>normal</span>
+          <span><i class="dot warn"></i>watch</span>
+          <span><i class="dot blocked"></i>above record</span>
+          <details id="howto">
+            <summary>How to read this</summary>
+            <p>Glass tube: the zone's record load. Solid fill: the typical forecast (q50). Translucent top: up to the high case (q90), a level expected to be exceeded about one hour in ten. Anything above the rim is above the record. Zones above their record pulse; &ldquo;watch&rdquo; means within 5% of the record or a wide forecast range. Zone areas follow county lines (approximate); darker parts of Texas are outside ERCOT. Drag to rotate, scroll to zoom, click a gauge or a zone to select it.</p>
+          </details>
         </div>
       </div>
       <div id="timebar">
-        <button id="play" type="button">Play</button>
-        <input id="slider" type="range" min="0" max="167" step="1" value="0" aria-label="Forecast hour">
-        <div id="time-readout">
-          <div id="time-label">-</div>
-          <div id="time-sub" class="muted"></div>
+        <div class="tb-head">
+          <button id="play" type="button">Play</button>
+          <div class="tb-title"><strong>Week at a glance</strong><span id="strip-count" class="muted"></span></div>
+          <div class="seg" role="group" aria-label="What the strip shows">
+            <button id="view-forecast" type="button" aria-pressed="true">Forecast</button>
+            <button id="view-plan" type="button" aria-pressed="false">With plan</button>
+          </div>
+          <div id="time-readout">
+            <div id="time-label">-</div>
+            <div id="time-sub" class="muted"></div>
+          </div>
         </div>
+        <div class="strip-grid">
+          <div id="strip-zones"></div>
+          <div id="strip-wrap">
+            <canvas id="strip" role="img" aria-label="Risk by zone and hour for the forecast week"></canvas>
+            <div id="strip-tip" hidden></div>
+          </div>
+          <div></div>
+          <input id="slider" type="range" min="0" max="167" step="1" value="0" aria-label="Forecast hour">
+        </div>
+        <div id="strip-legend" class="muted"></div>
       </div>
     </section>
 
     <aside id="side">
       <div id="loading" class="muted">Loading twin... If this never finishes, check the browser console.
         The page must be served over HTTP: ES modules do not load from file://.</div>
+
+      <section class="panel" id="summary-panel">
+        <div class="panel-head">
+          <span id="sum-status" class="badge"></span>
+          <span id="sum-run" class="muted"></span>
+        </div>
+        <p id="sum-headline"></p>
+        <p id="sum-worst" class="muted"></p>
+        <div class="ba">
+          <div>
+            <span class="k">Hours above record</span>
+            <span class="ba-num"><b id="sum-before">-</b><i aria-hidden="true">&rarr;</i><b id="sum-after">-</b></span>
+            <span class="k">forecast &rarr; with the plan</span>
+          </div>
+          <div>
+            <span class="k">The plan</span>
+            <span id="sum-actions" class="ba-text"></span>
+            <span id="sum-effect" class="k"></span>
+          </div>
+        </div>
+        <div class="row">
+          <button id="sum-show" type="button" class="btn-primary">Show the worst hour</button>
+          <button id="sum-review" type="button">Review and approve</button>
+        </div>
+      </section>
 
       <section class="panel" id="zone-panel">
         <div id="zone-chips" class="chips"></div>
@@ -66,22 +109,22 @@
           </span>
         </div>
         <div class="stats">
-          <div><span class="k">q10</span><span class="v" id="s-q10"></span></div>
-          <div><span class="k">q50 (median)</span><span class="v" id="s-q50"></span></div>
-          <div><span class="k">q90</span><span class="v" id="s-q90"></span></div>
-          <div><span class="k">Design peak</span><span class="v" id="s-dp"></span></div>
-          <div><span class="k">Headroom (design peak - q90)</span><span class="v" id="s-head"></span></div>
-          <div><span class="k">q50 / design peak</span><span class="v" id="s-util"></span></div>
+          <div><span class="k">Low case (q10)</span><span class="v" id="s-q10"></span></div>
+          <div><span class="k">Typical (q50)</span><span class="v" id="s-q50"></span></div>
+          <div><span class="k">High case (q90)</span><span class="v" id="s-q90"></span></div>
+          <div><span class="k">Record load</span><span class="v" id="s-dp"></span></div>
+          <div title="Record load minus the high case (q90)"><span class="k">Room left, high case</span><span class="v" id="s-head"></span></div>
+          <div><span class="k">Typical / record</span><span class="v" id="s-util"></span></div>
         </div>
         <p id="zone-backtest" class="muted"></p>
-        <canvas id="chart"></canvas>
+        <canvas id="chart" role="img" aria-label="Hourly forecast for the selected zone over the week: typical, low and high case against the record load"></canvas>
         <div class="chart-legend muted">
-          <span><i class="swatch sw-line"></i>q50</span>
-          <span><i class="swatch sw-band"></i>q10-q90</span>
-          <span><i class="swatch sw-peak"></i>design peak</span>
+          <span><i class="swatch sw-line"></i>typical (q50)</span>
+          <span><i class="swatch sw-band"></i>low to high case</span>
+          <span><i class="swatch sw-peak"></i>record load</span>
           <span><i class="swatch sw-action"></i>plan action</span>
-          <span><i class="swatch sw-target"></i>shift target</span>
-          <span><i class="swatch sw-whatif"></i>what-if hours</span>
+          <span><i class="swatch sw-target"></i>load moved here</span>
+          <span><i class="swatch sw-whatif"></i>hours of the test</span>
           <span>Click or drag to pick an hour.</span>
         </div>
       </section>
@@ -91,17 +134,24 @@
           <h2>Weekly operating plan</h2>
           <span id="verdict" class="badge big"></span>
         </div>
-        <h3>Critic reasons</h3>
+        <p id="with-plan" class="callout" hidden></p>
+        <h3>Why it is needed</h3>
         <ul id="reasons"></ul>
+        <h3 id="actions-title">Actions</h3>
+        <ol id="actions"></ol>
+        <h3>Evidence</h3>
         <details id="checks-wrap">
           <summary id="checks-summary">Critic checks</summary>
           <ul id="checks"></ul>
         </details>
-        <h3>Power-flow check <span class="note">representative network, not the real Texas grid</span></h3>
-        <div id="powerflow"></div>
-        <h3>Drafter plan</h3>
-        <p id="plan-summary"></p>
-        <ol id="actions"></ol>
+        <details>
+          <summary>Power-flow check <span class="note">representative network, not the real Texas grid</span></summary>
+          <div id="powerflow"></div>
+        </details>
+        <details>
+          <summary>The Drafter's briefing, full text</summary>
+          <p id="plan-summary"></p>
+        </details>
       </section>
 
       <section class="panel" id="approval-panel">
@@ -124,7 +174,8 @@
       </section>
 
       <section class="panel" id="whatif-panel">
-        <h2>What-if: move load between two hours</h2>
+        <h2>Try a change</h2>
+        <p class="muted">Move some load from one hour to another and see what the Critic says. Nothing is saved.</p>
         <div class="form-grid">
           <div>
             <label for="wi-zone">Zone</label>
@@ -135,26 +186,27 @@
             <input id="wi-mw" type="number" min="1" step="10" value="500">
           </div>
           <div>
-            <label for="wi-from">From hour (index)</label>
+            <label for="wi-from">Take it out of</label>
             <div class="row">
-              <input id="wi-from" type="number" min="0" max="167" step="1" value="0">
-              <button id="wi-from-sel" type="button">Use selected hour</button>
+              <select id="wi-from"></select>
+              <button id="wi-from-sel" type="button" title="Use the hour selected on the timeline">Current</button>
             </div>
-            <small id="wi-from-ts" class="muted"></small>
+            <small id="wi-from-ts" class="muted" hidden></small>
           </div>
           <div>
-            <label for="wi-to">To hour (index)</label>
+            <label for="wi-to">Add it to</label>
             <div class="row">
-              <input id="wi-to" type="number" min="0" max="167" step="1" value="0">
-              <button id="wi-to-sel" type="button">Use selected hour</button>
+              <select id="wi-to"></select>
+              <button id="wi-to-sel" type="button" title="Use the hour selected on the timeline">Current</button>
             </div>
-            <small id="wi-to-ts" class="muted"></small>
+            <small id="wi-to-ts" class="muted" hidden></small>
           </div>
         </div>
         <div class="row">
-          <button id="wi-run" type="button" class="btn-primary">Run what-if</button>
+          <button id="wi-run" type="button" class="btn-primary">Test this change</button>
           <button id="wi-reset" type="button">Reset</button>
         </div>
+        <p id="whatif-result" class="callout" hidden></p>
         <p id="whatif-error" class="error" role="alert" hidden></p>
       </section>
     </aside>
