@@ -1,0 +1,37 @@
+[project]
+name = "energytwin"
+version = "0.1.0"
+description = "EnergyTwin AI: week-ahead forecast-then-prescribe agents for the Texas grid (Ahead of Time hackathon, Track 3)"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "timestral @ git+https://github.com/mistralai/timestral.git",
+    "torch>=2.4",
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "clickhouse-connect",
+    "chdb",
+    "pandapower",
+    "mistralai",
+    "langfuse",
+    "fastapi",
+    "uvicorn",
+    "python-dotenv",
+    "huggingface_hub",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["energytwin"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

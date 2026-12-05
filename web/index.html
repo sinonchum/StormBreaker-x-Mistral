@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EnergyTwin AI - Texas grid week-ahead twin</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body class="loading">
+  <header>
+    <h1>EnergyTwin AI - Texas grid week-ahead twin</h1>
+    <div id="meta"></div>
+    <span id="mock-badge" class="badge mock" hidden>MOCK DATA</span>
+  </header>
+
+  <div id="whatif-banner" hidden>
+    <strong>WHAT-IF (not saved)</strong>
+    <span id="whatif-text"></span>
+    <button id="banner-reset" type="button">Reset</button>
+  </div>
+  <div id="global-error" class="error" role="alert" hidden></div>
+
+  <main>
+    <section id="stage">
+      <div id="scene">
+        <!-- scene.js inserts the WebGL canvas here -->
+        <div id="labels"></div>
+        <div id="scene-msg" hidden></div>
+        <div id="legend">
+          <span><i class="dot ok"></i>ok</span>
+          <span><i class="dot warn"></i>warn</span>
+          <span><i class="dot blocked"></i>blocked</span>
+          <span class="muted">Solid column: median (q50) as a share of design peak. Translucent top: up to q90. White ring: design peak.
+            Drag to rotate, scroll to zoom, click a column to select a zone.</span>
+        </div>
+      </div>
+      <div id="timebar">
+        <button id="play" type="button">Play</button>
+        <input id="slider" type="range" min="0" max="167" step="1" value="0" aria-label="Forecast hour">
+        <div id="time-readout">
+          <div id="time-label">-</div>
+          <div id="time-sub" class="muted"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <div id="loading" class="muted">Loading twin... If this never finishes, check the browser console.
+        The page must be served over HTTP: ES modules do not load from file://.</div>
+
+      <section class="panel" id="zone-panel">
+        <div id="zone-chips" class="chips"></div>
+        <div class="panel-head">
+          <h2><span id="zone-name">-</span> <small id="zone-id" class="muted"></small></h2>
+          <span>
+            <span id="zone-hour-flag" class="badge"></span>
+            <span id="zone-week-flag" class="badge"></span>
+          </span>
+        </div>
+        <div class="stats">
+          <div><span class="k">q10</span><span class="v" id="s-q10"></span></div>
+          <div><span class="k">q50 (median)</span><span class="v" id="s-q50"></span></div>
+          <div><span class="k">q90</span><span class="v" id="s-q90"></span></div>
+          <div><span class="k">Design peak</span><span class="v" id="s-dp"></span></div>
+          <div><span class="k">Headroom (design peak - q90)</span><span class="v" id="s-head"></span></div>
+          <div><span class="k">q50 / design peak</span><span class="v" id="s-util"></span></div>
+        </div>
+        <p id="zone-backtest" class="muted"></p>
+        <canvas id="chart"></canvas>
+        <div class="chart-legend muted">
+          <span><i class="swatch sw-line"></i>q50</span>
+          <span><i class="swatch sw-band"></i>q10-q90</span>
+          <span><i class="swatch sw-peak"></i>design peak</span>
+          <span><i class="swatch sw-action"></i>plan action</span>
+          <span><i class="swatch sw-target"></i>shift target</span>
+          <span><i class="swatch sw-whatif"></i>what-if hours</span>
+          <span>Click or drag to pick an hour.</span>
+        </div>
+      </section>
+
+      <section class="panel" id="plan-panel">
+        <div class="panel-head">
+          <h2>Weekly operating plan</h2>
+          <span id="verdict" class="badge big"></span>
+        </div>
+        <h3>Critic reasons</h3>
+        <ul id="reasons"></ul>
+        <details id="checks-wrap">
+          <summary id="checks-summary">Critic checks</summary>
+          <ul id="checks"></ul>
+        </details>
+        <h3>Power-flow check <span class="note">representative network, not the real Texas grid</span></h3>
+        <div id="powerflow"></div>
+        <h3>Drafter plan</h3>
+        <p id="plan-summary"></p>
+        <ol id="actions"></ol>
+      </section>
+
+      <section class="panel" id="approval-panel">
+        <div class="panel-head">
+          <h2>Human approval</h2>
+          <span id="human-status" class="badge"></span>
+        </div>
+        <p id="human-detail"></p>
+        <label for="actor">Your name</label>
+        <input id="actor" type="text" autocomplete="off" placeholder="Jane Doe">
+        <label for="note">Note (optional)</label>
+        <textarea id="note" rows="2"></textarea>
+        <div class="row">
+          <button id="approve" type="button" class="btn-ok">Approve</button>
+          <button id="reject" type="button" class="btn-danger">Reject</button>
+        </div>
+        <p class="muted">Nothing is executed. Approval is recorded only.</p>
+        <p id="approval-hint" class="muted" hidden>A what-if is showing. Reset it to approve or reject the saved plan.</p>
+        <p id="approval-error" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" id="whatif-panel">
+        <h2>What-if: move load between two hours</h2>
+        <div class="form-grid">
+          <div>
+            <label for="wi-zone">Zone</label>
+            <select id="wi-zone"></select>
+          </div>
+          <div>
+            <label for="wi-mw">MW to move</label>
+            <input id="wi-mw" type="number" min="1" step="10" value="500">
+          </div>
+          <div>
+            <label for="wi-from">From hour (index)</label>
+            <div class="row">
+              <input id="wi-from" type="number" min="0" max="167" step="1" value="0">
+              <button id="wi-from-sel" type="button">Use selected hour</button>
+            </div>
+            <small id="wi-from-ts" class="muted"></small>
+          </div>
+          <div>
+            <label for="wi-to">To hour (index)</label>
+            <div class="row">
+              <input id="wi-to" type="number" min="0" max="167" step="1" value="0">
+              <button id="wi-to-sel" type="button">Use selected hour</button>
+            </div>
+            <small id="wi-to-ts" class="muted"></small>
+          </div>
+        </div>
+        <div class="row">
+          <button id="wi-run" type="button" class="btn-primary">Run what-if</button>
+          <button id="wi-reset" type="button">Reset</button>
+        </div>
+        <p id="whatif-error" class="error" role="alert" hidden></p>
+      </section>
+    </aside>
+  </main>
+
+  <footer>Zone-level twin. Forecasts by Timestral. The physics check uses a representative CIGRE MV benchmark network, not the real Texas grid.</footer>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
