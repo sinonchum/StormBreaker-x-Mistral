@@ -1,6 +1,7 @@
 // EnergyTwin AI frontend: state, API calls and the side panels. The 3D scene lives in scene.js.
 import { clamp, isNum, fmtMW, fmtPct, fmtTs, tsToIdx } from './util.js';
 import { drawChart, chartIndexAt } from './chart.js';
+import { drawStrip, stripCellAt, STRIP_COLORS } from './strip.js';
 import * as mock from './mock.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,6 +9,8 @@ const FLAGS = ['ok', 'warn', 'blocked'];
 const flagClass = (f) => (FLAGS.includes(f) ? f : 'na');
 const ACTION_LABELS = { schedule_maintenance: 'Schedule maintenance', shift_load: 'Shift load', add_capacity: 'Add capacity' };
 const PLAY_MS = 150;
+const FLAG_WORDS = { ok: 'normal', warn: 'watch', blocked: 'above record' };
+const flagWord = (f) => FLAG_WORDS[f] ?? 'n/a';
 
 const state = {
   twin: null, // the object returned by GET /api/twin or POST /api/whatif
@@ -18,6 +21,8 @@ const state = {
   timer: null, // play/pause interval
   scene: null, // set when scene.js (Three.js) has loaded
   firstLoad: true,
+  planView: false, // week strip: false = the forecast, true = the forecast with the plan's effect marked
+  risk: null, // week-level numbers derived from the twin, see weekRisk()
 };
 
 // Tiny DOM builder. API text only ever goes through textContent, never innerHTML.
@@ -93,10 +98,10 @@ function applyTwin(twin) {
     // Start on the system peak hour: it is the most informative view of the week.
     state.firstLoad = false;
     state.hour = tsToIdx(twin.system?.peak_ts, refHours()) ?? 0;
-    $('wi-from').value = state.hour;
-    $('wi-to').value = clamp(state.hour + 10, 0, horizon() - 1);
   }
   state.hour = clamp(state.hour, 0, horizon() - 1);
+  state.risk = weekRisk(twin);
+  if (!twin.whatif) state.savedRisk = state.risk; // what a test is compared against
   renderAll();
 }
 
@@ -116,18 +121,162 @@ async function busyWhile(errorId, prefix, fn) {
   }
 }
 
+// ---------- Week-level view ----------
+
+// What the whole week looks like: how many zone-hours have q90 above the zone's record, the worst of
+// them, and which cells the plan touches. "Fixed" is the Critic's own finding (critic.with_plan), it
+// is not recomputed in the browser.
+function weekRisk(twin) {
+  const resolves = twin.critic?.with_plan?.resolves_limits === true;
+  const risk = { overHours: 0, overZones: 0, worst: null, marks: {}, resolves, shifts: 0, maintenance: 0, other: 0, zone: {} };
+  for (const z of twin.zones) {
+    const hrs = z.hours ?? [], marks = (risk.marks[z.id] = new Array(hrs.length).fill(null));
+    let over = 0, maxExcess = 0;
+    hrs.forEach((h, i) => {
+      if (!isNum(h.q90) || !isNum(z.design_peak_mw) || h.q90 <= z.design_peak_mw) return;
+      over += 1;
+      const excess = h.q90 - z.design_peak_mw;
+      maxExcess = Math.max(maxExcess, excess);
+      if (!risk.worst || excess > risk.worst.excess) risk.worst = { zone: z, i, excess };
+    });
+    risk.overHours += over;
+    risk.zone[z.id] = { over, maxExcess };
+    if (over) risk.overZones += 1;
+    for (const a of twin.plan?.actions ?? []) {
+      if (a.zone !== z.id) continue;
+      const fill = (from, to, kind) => {
+        const lo = tsToIdx(from, hrs), hi = tsToIdx(to ?? from, hrs);
+        if (lo != null && hi != null) for (let i = lo; i <= hi; i += 1) marks[i] = kind;
+      };
+      if (a.type === 'schedule_maintenance') fill(a.start, a.end, 'maint');
+      else if (a.to_start) fill(a.to_start, a.to_end, 'target');
+    }
+    if (resolves) hrs.forEach((h, i) => { if (h.flag === 'blocked') marks[i] = 'fixed'; });
+  }
+  for (const a of twin.plan?.actions ?? []) {
+    if (a.type === 'shift_load') risk.shifts += 1;
+    else if (a.type === 'schedule_maintenance') risk.maintenance += 1;
+    else risk.other += 1;
+  }
+  return risk;
+}
+
+// One status for the whole decision, in plain words. The human decision wins over the Critic's verdict.
+function overallStatus() {
+  const t = state.twin, h = t.human ?? {}, verdict = t.critic?.verdict ?? 'UNKNOWN';
+  if (t.whatif) return { text: 'What-if, not saved', cls: 'whatif' };
+  if (h.status === 'APPROVED') return { text: `Approved${h.actor ? ` by ${h.actor}` : ''}`, cls: 'ok' };
+  if (h.status === 'REJECTED') return { text: `Rejected${h.actor ? ` by ${h.actor}` : ''}`, cls: 'blocked' };
+  if (verdict === 'BLOCKED_FOR_HUMAN') return { text: 'Needs human approval', cls: 'warn' };
+  if (verdict === 'APPROVED') return { text: 'Critic passed, awaiting sign-off', cls: 'ok' };
+  return { text: `Critic: ${String(verdict).replaceAll('_', ' ')}`, cls: 'warn' };
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function renderSummary() {
+  const t = state.twin, r = state.risk, wp = t?.critic?.with_plan;
+  if (!t || !r) return;
+  const status = overallStatus();
+  setBadge('sum-status', status.text, status.cls);
+  $('sum-run').textContent = t.generated_at ? `run of ${new Date(t.generated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '';
+  $('sum-headline').textContent = r.overHours
+    ? `${r.overZones} of ${zones().length} zones could go above their record load this week.`
+    : 'No zone is forecast to go above its record load this week.';
+  $('sum-worst').textContent = r.worst
+    ? `Worst: ${r.worst.zone.name ?? r.worst.zone.id}, ${mwText(r.worst.excess)} above its record of ${mwText(r.worst.zone.design_peak_mw)} on ${fmtTs(r.worst.zone.hours[r.worst.i].ts)}, in the high-demand case (q90).`
+    : 'Even the high-demand case (q90) stays at or below every zone record.';
+  $('sum-before').textContent = r.overHours;
+  $('sum-before').className = r.overHours ? 'bad' : 'good';
+  $('sum-after').textContent = !wp ? 'n/a' : r.resolves ? '0' : 'not all';
+  $('sum-after').className = !wp ? '' : r.resolves ? 'good' : 'bad';
+  const parts = [r.shifts && plural(r.shifts, 'load shift'), r.maintenance && plural(r.maintenance, 'maintenance window'), r.other && plural(r.other, 'other action')].filter(Boolean);
+  $('sum-actions').textContent = parts.length ? parts.join(', ') : 'No actions';
+  $('sum-effect').textContent = !wp ? 'The Critic did not check the plan.'
+    : wp.resolves_all ? 'With it applied, every Critic check passes.'
+    : `Not everything is cleared: ${(wp.remaining ?? []).join('; ') || wp.summary || 'see the Critic reasons'}`;
+  $('sum-show').disabled = !r.worst;
+  $('sum-review').textContent = (t.human?.status ?? 'PENDING') === 'PENDING' ? 'Review and approve' : 'See the decision';
+}
+
+function renderStripFrame() {
+  $('strip-zones').replaceChildren(...zones().map((z) => el('button', { type: 'button', 'data-zone': z.id, title: `${z.name ?? z.id}: ${flagWord(z.status)} over the week`, onclick: () => selectZone(z.id) },
+    el('i', { class: `dot ${flagClass(z.status)}` }), z.name ?? z.id)));
+  const r = state.risk, sw = (color, text, bar) => el('span', {}, el('i', { class: `swatch${bar ? ' sw-bar' : ''}`, style: `background:${color}` }), text);
+  const legend = [sw(STRIP_COLORS.blocked, 'above record (high case)'), sw(STRIP_COLORS.warn, 'within 5% of record, or wide uncertainty'), sw('rgba(132, 160, 190, 0.3)', 'normal')];
+  if (state.planView) {
+    if (r.resolves) legend.push(sw(STRIP_COLORS.fixed, 'cleared by the plan'));
+    legend.push(sw(STRIP_COLORS.target, 'load moved here', true), sw(STRIP_COLORS.maint, 'maintenance window', true),
+      el('span', { text: 'As checked by the Critic. The 3D view and the chart show the forecast without the plan.' }));
+  } else {
+    legend.push(el('span', { text: 'Click a cell to open that zone and hour.' }));
+  }
+  $('strip-legend').replaceChildren(...legend);
+  $('strip-count').textContent = state.planView && r.resolves
+    ? `${r.overHours} \u2192 0 zone-hours above record`
+    : `${plural(r.overHours, 'zone-hour')} above record`;
+  $('view-forecast').setAttribute('aria-pressed', String(!state.planView));
+  $('view-plan').setAttribute('aria-pressed', String(state.planView));
+}
+
+function drawWeekStrip() {
+  if (!state.twin) return;
+  const cell = drawStrip($('strip'), zones(), { hour: state.hour, zoneId: state.zoneId, marks: state.planView ? state.risk.marks : null });
+  if (cell) { // the 14px thumb's centre sits on the centre of the selected hour's cell
+    const inset = (cell / 2 - 7).toFixed(2);
+    $('slider').style.margin = `0 ${inset}px`;
+    $('slider').style.width = `calc(100% - ${2 * inset}px)`;
+  }
+  for (const b of $('strip-zones').children) b.classList.toggle('active', b.dataset.zone === state.zoneId);
+}
+
+function showStripTip(e) {
+  const zs = zones(), { hour, row } = stripCellAt($('strip'), e.clientX, e.clientY, zs.length, horizon());
+  const z = row == null ? null : zs[row], h = z?.hours?.[hour];
+  if (!h) return void ($('strip-tip').hidden = true);
+  const share = isNum(z.design_peak_mw) && z.design_peak_mw > 0 ? ` = ${fmtPct(h.q90 / z.design_peak_mw)} of record` : '';
+  const mark = state.planView ? state.risk.marks[z.id]?.[hour] : null;
+  const note = mark === 'fixed' ? 'cleared by the plan' : mark === 'target' ? 'the plan moves load here' : mark === 'maint' ? 'maintenance window' : flagWord(h.flag);
+  const tip = $('strip-tip'), wrap = $('strip-wrap').getBoundingClientRect();
+  tip.replaceChildren(el('b', { text: `${z.name ?? z.id} \u00b7 ${fmtTs(h.ts)}` }), el('span', { text: `High case ${mwText(h.q90)}${share} \u00b7 ${note}` }));
+  tip.hidden = false;
+  tip.style.left = `${clamp(e.clientX - wrap.left, tip.offsetWidth / 2, wrap.width - tip.offsetWidth / 2)}px`;
+}
+
+// Before and after of a test, for the zone it touches: hours above record and the largest excess.
+function whatIfDelta(wi) {
+  const before = state.savedRisk?.zone?.[wi.zone], after = state.risk?.zone?.[wi.zone];
+  return before && after ? { before, after } : null;
+}
+function whatIfBetter(wi) {
+  const d = whatIfDelta(wi);
+  return !!d && d.after.over <= d.before.over && d.after.maxExcess < d.before.maxExcess;
+}
+function whatIfEffect(wi) {
+  const d = whatIfDelta(wi), name = zoneById(wi.zone)?.name ?? wi.zone;
+  if (!d) return '';
+  if (!d.before.over && !d.after.over) return `${name} stays at or below its record either way.`;
+  return `${name}: hours above record ${d.before.over} \u2192 ${d.after.over}, largest excess ${mwText(d.before.maxExcess)} \u2192 ${mwText(d.after.maxExcess)}.`;
+}
+
 // ---------- Rendering ----------
 
 function renderAll() {
   const n = horizon();
   $('slider').max = n - 1;
-  $('wi-from').max = $('wi-to').max = n - 1;
+  // Hour pickers show dates, not indexes. Defaults: out of the selected (peak) hour, into ten hours later.
+  for (const [id, fallback] of [['wi-from', state.hour], ['wi-to', clamp(state.hour + 10, 0, n - 1)]]) {
+    const pick = $(id), keepHour = pick.options.length ? pick.value : String(fallback);
+    pick.replaceChildren(...refHours().map((h, i) => el('option', { value: i, text: fmtTs(h.ts) })));
+    pick.value = keepHour;
+  }
   $('zone-chips').replaceChildren(...zones().map((z) => el('button', { type: 'button', class: 'chip', 'data-zone': z.id, text: z.name ?? z.id, onclick: () => selectZone(z.id) })));
   const sel = $('wi-zone');
   const keep = zoneById(sel.value) ? sel.value : state.zoneId;
   sel.replaceChildren(...zones().map((z) => el('option', { value: z.id, text: z.name ?? z.id })));
   sel.value = keep;
   renderHeader();
+  renderStripFrame();
   renderPlan();
   renderBusy();
   renderWhatIfHints();
@@ -153,14 +302,17 @@ function renderHeader() {
   $('mock-badge').hidden = !state.mock;
   $('whatif-banner').hidden = !wi;
   if (wi) {
-    $('whatif-text').textContent = `${zoneById(wi.zone)?.name ?? wi.zone}: ${mwText(wi.mw)} moved from ${fmtTs(wi.from_ts)} to ${fmtTs(wi.to_ts)}. The saved decision is unchanged.`;
+    $('whatif-text').textContent = `${zoneById(wi.zone)?.name ?? wi.zone}: ${mwText(wi.mw)} moved from ${fmtTs(wi.from_ts)} to ${fmtTs(wi.to_ts)}. ${whatIfEffect(wi)} The saved decision is unchanged.`;
   }
+  showMsg('whatif-result', wi ? whatIfEffect(wi) : '');
+  if (wi) $('whatif-result').className = `callout ${whatIfBetter(wi) ? 'ok' : 'warn'}`;
 }
 
 // Everything that depends on the selected hour or zone. Cheap enough to run on every play tick.
 function renderNow() {
   const z = zone(), i = state.hour, h = z?.hours?.[i] ?? {}, peak = z?.design_peak_mw;
   $('slider').value = i;
+  $('slider').style.setProperty('--p', `${(i / Math.max(1, horizon() - 1)) * 100}%`); // played part of the track
   $('time-label').textContent = fmtTs(tsAt(i), true);
   $('time-sub').textContent = `hour ${i + 1} of ${horizon()}`;
   for (const chip of $('zone-chips').children) {
@@ -169,8 +321,8 @@ function renderNow() {
   }
   $('zone-name').textContent = z?.name ?? z?.id ?? 'n/a';
   $('zone-id').textContent = z?.id ?? '';
-  setBadge('zone-hour-flag', `this hour: ${h.flag ?? 'n/a'}`, flagClass(h.flag));
-  setBadge('zone-week-flag', `week: ${z?.status ?? 'n/a'}`, flagClass(z?.status));
+  setBadge('zone-hour-flag', `this hour: ${flagWord(h.flag)}`, flagClass(h.flag));
+  setBadge('zone-week-flag', `week: ${flagWord(z?.status)}`, flagClass(z?.status));
   $('s-q10').textContent = mwText(h.q10);
   $('s-q50').textContent = mwText(h.q50);
   $('s-q90').textContent = mwText(h.q90);
@@ -181,9 +333,10 @@ function renderNow() {
   $('s-util').textContent = isNum(peak) && peak > 0 && isNum(h.q50) ? fmtPct(h.q50 / peak) : 'n/a';
   const b = z?.backtest;
   $('zone-backtest').textContent = b
-    ? `Backtest: WAPE ${fmtPct(b.wape)} vs ${fmtPct(b.naive_wape)} seasonal naive, 80% interval covers ${fmtPct(b.coverage80)}`
+    ? `Backtest: average error ${fmtPct(b.wape)} (WAPE; a same-hour-last-week baseline gets ${fmtPct(b.naive_wape)}). The low-to-high range held ${fmtPct(b.coverage80)} of actual hours.`
     : 'Backtest not available for this zone.';
   drawZoneChart();
+  drawWeekStrip();
 }
 
 function drawZoneChart() {
@@ -204,11 +357,16 @@ function drawZoneChart() {
 
 function renderPlan() {
   const critic = state.twin.critic ?? {}, plan = state.twin.plan ?? {};
-  const verdict = critic.verdict ?? 'UNKNOWN';
-  $('verdict').textContent = `Critic: ${String(verdict).replaceAll('_', ' ')}`;
-  $('verdict').className = `badge big ${verdict === 'APPROVED' ? 'ok' : verdict === 'BLOCKED_FOR_HUMAN' ? 'blocked' : 'warn'}`;
+  const verdict = critic.verdict ?? 'UNKNOWN', status = overallStatus();
+  $('verdict').textContent = status.text;
+  $('verdict').className = `badge big ${status.cls}`;
+  $('verdict').title = `Critic verdict: ${verdict}`;
 
-  const reasons = critic.reasons ?? [];
+  // The Critic's finding about the plan is the good news: show it first, not as the last reason.
+  const withPlan = critic.with_plan?.summary;
+  showMsg('with-plan', critic.with_plan?.resolves_all ? 'With the proposed plan applied, every Critic check passes.' : withPlan);
+  $('with-plan').className = `callout ${critic.with_plan?.resolves_all ? 'ok' : 'warn'}`;
+  const reasons = (critic.reasons ?? []).filter((r) => r !== withPlan);
   $('reasons').replaceChildren(...(reasons.length
     ? reasons.map((r) => el('li', { text: String(r) }))
     : [el('li', { class: 'none', text: 'The Critic reported no blocking reasons.' })]));
@@ -243,13 +401,23 @@ function renderPlan() {
 
   $('plan-summary').textContent = plan.summary ?? 'The Drafter did not write a summary.';
   const actions = plan.actions ?? [];
+  $('actions-title').textContent = `Actions (${actions.length})`;
   $('actions').replaceChildren(...(actions.length ? actions.map(actionCard) : [el('li', { class: 'muted', text: 'No actions proposed.' })]));
 }
 
+// The plan panel's badge follows the human decision, so "approved" and "needs approval" never show together.
+function renderPlanStatus() {
+  const status = overallStatus();
+  $('verdict').textContent = status.text;
+  $('verdict').className = `badge big ${status.cls}`;
+}
+
 function actionCard(a) {
+  // A shift is sized per case; a maintenance window reports the load expected while the work is done.
+  const maint = a.type === 'schedule_maintenance';
   const sizes = [
-    isNum(a.mw_q90) && `${fmtMW(a.mw_q90)} MW covers the q90`,
-    isNum(a.mw_q50) && `${fmtMW(a.mw_q50)} MW covers the median`,
+    isNum(a.mw_q90) && (maint ? `Expected load up to ${fmtMW(a.mw_q90)} MW in the high case` : `Move ${fmtMW(a.mw_q90)} MW in the high case (q90)`),
+    isNum(a.mw_q50) && (maint ? `${fmtMW(a.mw_q50)} MW typical` : `${fmtMW(a.mw_q50)} MW in the typical case`),
   ].filter(Boolean).join(', ');
   return el('li', { class: 'action', tabindex: '0', role: 'button', title: 'Show this zone and hour', onclick: () => jumpToAction(a), onkeydown: (e) => { if (e.key === 'Enter') jumpToAction(a); } },
     el('div', { class: 'action-head' },
@@ -257,7 +425,7 @@ function actionCard(a) {
       el('strong', { text: zoneById(a.zone)?.name ?? a.zone ?? 'n/a' }),
       el('span', { class: 'muted', text: a.id ?? '' })),
     el('div', { text: `${fmtTs(a.start)} to ${fmtTs(a.end)}` }),
-    a.to_start && el('div', { text: `Moved to ${fmtTs(a.to_start)} to ${fmtTs(a.to_end)}` }),
+    a.to_start && el('div', { text: `\u2192 moved to ${fmtTs(a.to_start)} to ${fmtTs(a.to_end)}` }),
     sizes && el('div', { class: 'action-mw', text: sizes }),
     a.rationale && el('div', { class: 'muted', text: a.rationale }));
 }
@@ -273,6 +441,8 @@ function renderApproval() {
   $('approve').disabled = $('reject').disabled = state.busy || status !== 'PENDING' || whatIf;
   $('actor').disabled = $('note').disabled = status !== 'PENDING';
   $('approval-hint').hidden = !(whatIf && status === 'PENDING');
+  renderSummary();
+  if (state.twin) renderPlanStatus();
 }
 
 function renderBusy() {
@@ -348,11 +518,13 @@ async function runWhatIf() {
   if (!(mw > 0)) return showMsg('whatif-error', 'MW must be a positive number.');
   if (!hrs[from]?.ts || !hrs[to]?.ts) return showMsg('whatif-error', 'There is no forecast for that zone and hour.');
   const body = { decision_id: state.twin.decision_id, zone: zid, from_ts: hrs[from].ts, to_ts: hrs[to].ts, mw };
-  await busyWhile('whatif-error', 'What-if failed', async () => {
+  await busyWhile('whatif-error', 'The test failed', async () => {
     const twin = checkTwin(state.mock ? mock.whatIf(body) : await api('/api/whatif', body));
     // A what-if result must never look like the saved decision, even if the server omits the marker.
     twin.whatif ??= { zone: body.zone, from_ts: body.from_ts, to_ts: body.to_ts, mw: body.mw };
     state.zoneId = zid;
+    state.hour = from; // show the hour the load was taken out of
+    setPlaying(false);
     applyTwin(twin);
   });
 }
@@ -378,6 +550,27 @@ function wire() {
   chart.addEventListener('pointerdown', (e) => { chart.setPointerCapture?.(e.pointerId); scrub(e); });
   chart.addEventListener('pointermove', (e) => { if (e.buttons & 1) scrub(e); });
   new ResizeObserver(() => { if (state.twin) drawZoneChart(); }).observe(chart);
+  const strip = $('strip');
+  const pick = (e, withZone) => {
+    const zs = zones(), cell = stripCellAt(strip, e.clientX, e.clientY, zs.length, horizon());
+    if (withZone && cell.row != null) selectZone(zs[cell.row].id);
+    setHour(cell.hour);
+  };
+  strip.addEventListener('pointerdown', (e) => { if (!state.twin) return; setPlaying(false); strip.setPointerCapture?.(e.pointerId); pick(e, true); });
+  strip.addEventListener('pointermove', (e) => { if (!state.twin) return; if (e.buttons & 1) pick(e, false); showStripTip(e); });
+  strip.addEventListener('pointerleave', () => { $('strip-tip').hidden = true; });
+  new ResizeObserver(drawWeekStrip).observe(strip);
+  const setView = (plan) => { state.planView = plan; renderStripFrame(); drawWeekStrip(); };
+  $('view-forecast').addEventListener('click', () => setView(false));
+  $('view-plan').addEventListener('click', () => setView(true));
+  $('sum-show').addEventListener('click', () => {
+    const w = state.risk?.worst;
+    if (!w) return;
+    setPlaying(false);
+    selectZone(w.zone.id);
+    setHour(w.i);
+  });
+  $('sum-review').addEventListener('click', () => $('approval-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
   $('approve').addEventListener('click', () => decide('APPROVED'));
   $('reject').addEventListener('click', () => decide('REJECTED'));
   $('wi-run').addEventListener('click', runWhatIf);
