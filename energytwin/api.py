@@ -4,11 +4,18 @@
     POST /api/whatif                       shift load between two hours and re-run the Critic (not saved)
     POST /api/decisions/{id}/human         record APPROVED / REJECTED by a named human (nothing is executed)
     POST /api/run                          start a new agent run and return its twin
-    GET  /api/backtest                     latest backtest metrics
+    GET  /api/backtest                     latest backtest metrics + worst misses of that run
+    GET  /api/health                       clickhouse / timestral / mistral / langfuse: "ok" or a reason
+    POST /api/run-scenario                 {zone, scenario} -> run + critic.status, zone q50/q90, SQL, trace, cost
+    GET  /api/decisions?limit=             recent decisions (latest state of each)
+    POST /api/decisions/{id}/approve       wrapper over /human with status APPROVED
+    POST /api/decisions/{id}/reject        wrapper over /human with status REJECTED
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import threading
 from pathlib import Path
 
@@ -18,7 +25,7 @@ from pydantic import BaseModel
 
 from . import agents
 from .backtest import latest_backtest
-from .config import get_settings
+from .config import ZONES, get_settings
 from .db import Database, parse_ts
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -109,7 +116,183 @@ def post_run(body: RunRequest) -> dict:
 @app.get("/api/backtest")
 def get_backtest() -> dict:
     with _lock:
-        return {"metrics": latest_backtest(database(), get_settings())}
+        db = database()
+        metrics = latest_backtest(db, get_settings())
+        return {"metrics": metrics, "worst_misses": _worst_misses(db, metrics)}
+
+
+def _worst_misses(db: Database, metrics: dict, limit: int = 3) -> list[dict]:
+    """Top misses by absolute error (MW) of the latest backtest, from its stored forecasts joined to actuals."""
+    run_id = next((row["run_id"] for row in metrics.values()), None)
+    if not run_id:
+        return []
+    return db.query(
+        f"""
+        SELECT series_id AS zone, ts, origin, step, round(actual, 1) AS actual, round(q50, 1) AS q50,
+               round(q10, 1) AS q10, round(q90, 1) AS q90, round(actual - q50, 1) AS error_mw
+        FROM {db.t('forecast_errors')}
+        WHERE run_id = '{run_id.replace("'", "")}'
+        ORDER BY abs_err DESC
+        LIMIT {int(limit)}
+        """,
+        label="worst_misses_abs",
+    )
+
+
+# -- Lane 4 contract -------------------------------------------------------------------------------
+def _short(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {str(exc).splitlines()[0][:160] if str(exc) else ''}".rstrip(": ")
+
+
+def _timestral_status(model: str) -> str:
+    from . import forecast
+
+    if model in forecast._forecasters:
+        return "ok"
+    if importlib.util.find_spec("timestral") is None:
+        return "timestral package not installed"
+    if Path(model).expanduser().is_dir():
+        return "ok" if (Path(model).expanduser() / "config.json").exists() else f"no config.json in {model}"
+    hub = os.environ.get("HF_HUB_CACHE") or os.path.join(
+        os.environ.get("HF_HOME") or os.path.expanduser("~/.cache/huggingface"), "hub"
+    )
+    if (Path(hub) / ("models--" + model.replace("/", "--")) / "snapshots").is_dir():
+        return "ok"
+    return f"weights not cached for {model} (first run downloads them)"
+
+
+@app.get("/api/health")
+def get_health() -> dict:
+    s = get_settings()
+    checks: dict[str, str] = {}
+    try:
+        with _lock:
+            database().query("SELECT 1 AS ok", label="health")
+        checks["clickhouse"] = "ok"
+    except Exception as exc:
+        checks["clickhouse"] = f"unreachable: {_short(exc)}"
+    try:
+        checks["timestral"] = _timestral_status(s.timestral_model)
+    except Exception as exc:
+        checks["timestral"] = f"error: {_short(exc)}"
+    # Cheap check only: the key is present. No completion is requested.
+    checks["mistral"] = "ok" if s.mistral_enabled else "no key"
+    if not s.langfuse_enabled:
+        checks["langfuse"] = "no key"
+    else:
+        try:
+            from . import tracing
+
+            lf = tracing.client()
+            checks["langfuse"] = "ok" if lf is not None and lf.auth_check() else "auth check failed"
+        except Exception as exc:
+            checks["langfuse"] = f"unreachable: {_short(exc)}"
+    ok = all(v == "ok" for v in checks.values())
+    return {"status": "ok" if ok else "degraded", **checks}
+
+
+# Scenario -> forecast origin. Only scenarios that a real stored week backs are accepted.
+SCENARIO_ORIGINS = {
+    "heatwave_peak": "2019-08-08 00:00:00",  # August 2019 Texas heat: Critic blocks for a human
+    "normal_operations": "2018-07-16 00:00:00",  # an ordinary summer week: Critic approves
+}
+SCENARIO_ALIASES = {
+    "heatwave": "heatwave_peak",
+    "texas_heatwave_peak": "heatwave_peak",
+    "normal": "normal_operations",
+}
+
+
+def _scenario_key(name: str) -> str:
+    key = "_".join(name.strip().lower().replace("-", " ").split())
+    return SCENARIO_ALIASES.get(key, key)
+
+
+class ScenarioRequest(BaseModel):
+    zone: str = "COAST"
+    scenario: str
+    offline: bool = False
+    covariates: str = "calendar"
+
+
+@app.post("/api/run-scenario")
+def post_run_scenario(body: ScenarioRequest) -> dict:
+    scenario = _scenario_key(body.scenario)
+    if scenario not in SCENARIO_ORIGINS:
+        raise HTTPException(
+            422,
+            {
+                "error": f"unknown or unsupported scenario {body.scenario!r}",
+                "valid_scenarios": sorted(SCENARIO_ORIGINS),
+                "aliases": SCENARIO_ALIASES,
+                "note": "wind-drop and maintenance-only scenarios have no backing data in this store",
+            },
+        )
+    zone = body.zone.strip().upper()
+    if zone not in ZONES:
+        raise HTTPException(422, {"error": f"unknown zone {body.zone!r}", "valid_zones": list(ZONES)})
+    twin = post_run(RunRequest(origin=SCENARIO_ORIGINS[scenario], offline=body.offline, covariates=body.covariates))
+    with _lock:
+        row = agents.load_decision(database(), twin["decision_id"]) or {}
+    zone_twin = next((z for z in twin["zones"] if z["id"] == zone), None)
+    if zone_twin is None:
+        raise HTTPException(422, {"error": f"zone {zone} has no forecast in this run"})
+    peak50 = max(zone_twin["hours"], key=lambda h: h["q50"])
+    peak90 = max(zone_twin["hours"], key=lambda h: h["q90"])
+    trace = twin.get("trace") or {}
+    return {
+        **twin,
+        "scenario": scenario,
+        "critic": {**twin["critic"], "status": twin["critic"]["verdict"]},
+        "zone": {
+            "id": zone,
+            "status": zone_twin["status"],
+            "design_peak_mw": zone_twin["design_peak_mw"],
+            "q50": peak50["q50"],
+            "q50_peak_ts": peak50["ts"],
+            "q90": peak90["q90"],
+            "q90_peak_ts": peak90["ts"],
+        },
+        "sql_queries": list(row.get("sql_queries") or []),
+        "orchestrator_model": row.get("orchestrator_model") or (twin.get("orchestrator") or {}).get("model"),
+        "langfuse_trace_id": trace.get("langfuse_trace_id"),
+        "langfuse_trace_url": trace.get("langfuse_url"),
+        "latency_ms": trace.get("latency_ms"),
+        "cost_usd": trace.get("cost_usd"),
+    }
+
+
+@app.get("/api/decisions")
+def get_decisions(limit: int = 20) -> dict:
+    limit = max(1, min(int(limit), 200))
+    with _lock:
+        db = database()
+        rows = db.query(
+            f"""
+            SELECT decision_id, created_at, origin, orchestrator_model, critic_verdict, human_status, human_actor,
+                   decided_at, cost_usd, latency_ms, langfuse_trace_id
+            FROM {db.t('decision_snapshots')} FINAL
+            ORDER BY created_at DESC, decision_id DESC
+            LIMIT {limit}
+            """,
+            label="list_decisions",
+        )
+    return {"decisions": rows}
+
+
+class HumanActor(BaseModel):
+    actor: str
+    note: str | None = None
+
+
+@app.post("/api/decisions/{decision_id}/approve")
+def post_approve(decision_id: str, body: HumanActor) -> dict:
+    return post_human(decision_id, HumanDecision(status="APPROVED", actor=body.actor, note=body.note))
+
+
+@app.post("/api/decisions/{decision_id}/reject")
+def post_reject(decision_id: str, body: HumanActor) -> dict:
+    return post_human(decision_id, HumanDecision(status="REJECTED", actor=body.actor, note=body.note))
 
 
 if WEB_DIR.exists():

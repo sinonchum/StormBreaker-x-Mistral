@@ -40,6 +40,7 @@ Everything in `energytwin/`, `src/`, `sql/`, `web/` and `tests/` was written on 
 | Planner and Drafter: maintenance windows, load shifts, extra capacity, each with q50 and q90 figures | Working |
 | Decision record and human approval (recorded only, nothing is executed) | Working |
 | 3D twin and API | Working with real forecasts |
+| Contract endpoints: `/api/health`, `/api/run-scenario`, `/api/decisions`, `/approve`, `/reject` | Working; scenarios map to real forecast weeks (2019-08-08 heatwave, 2018-07-16 normal) |
 | Mistral Large 4 orchestrator (tool calls) and LLM Drafter | Written, **no completed run yet** (our API key was refused for `mistral-large-4-0`: model not in the subscription tier) |
 | Langfuse tracing, scores and cost per run | Written, keys accepted, **no traced run yet** |
 | Running the pipeline on the ClickHouse Cloud tables | Same table layout as the cloud since this change, **not yet run against the cloud** |
