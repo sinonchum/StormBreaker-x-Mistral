@@ -271,7 +271,7 @@ def get_decisions(limit: int = 20) -> dict:
             f"""
             SELECT decision_id, created_at, origin, orchestrator_model, critic_verdict, human_status, human_actor,
                    decided_at, cost_usd, latency_ms, langfuse_trace_id
-            FROM {db.t('decision_snapshots')} FINAL
+            FROM {db.t('agent_decisions')} FINAL
             ORDER BY created_at DESC, decision_id DESC
             LIMIT {limit}
             """,

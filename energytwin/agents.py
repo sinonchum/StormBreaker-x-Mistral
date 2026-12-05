@@ -47,10 +47,11 @@ Call each agent once, in that order, one tool call per turn. Then write the fina
 Nothing is executed without human approval; say so in the last sentence."""
 
 DRAFTER_SYSTEM = """You are the Drafter agent of EnergyTwin AI. Turn the structured plan you receive into a short briefing a
-grid operator can sign off on. Rules: use only the numbers given; keep every MW figure with its q50 / q90 meaning;
-name the zone and time window of each action; put actions that need a decision first, maintenance windows last
-(summarise them in one or two sentences); mention what the Critic flagged and whether the plan resolves it;
-plain text, at most 170 words, no markdown tables."""
+grid operator can sign off on. The operator sees the full list of actions next to your text, so do not list them all.
+Rules: use only the numbers given; for each zone that needs a decision, name its largest risk window with the MW
+that covers the q90 and the MW that covers the median, and say how many further windows the plan holds for that
+zone; summarise the maintenance windows in one sentence; say what the Critic flagged and whether the plan
+resolves it; plain text, at most 150 words, no markdown tables."""
 
 TOOLS = [
     {
@@ -325,6 +326,33 @@ def drafter_agent(state: RunState, s: Settings, use_llm: bool) -> dict:
             "plan_resolves_all_checks": state.critic.get("with_plan", {}).get("resolves_all"),
             "actions": [{k: a[k] for k in ("type", "zone", "start", "end", "to_start", "to_end", "mw_q50", "mw_q90", "rationale")} for a in state.actions],
         }
+        # The LLM gets one line per zone, not every action: with 28 actions it spent 20,000 reasoning tokens
+        # and two minutes on the briefing. The full list stays in the decision record and in the twin.
+        risk_actions = [a for a in facts["actions"] if a["type"] != "schedule_maintenance"]
+        maintenance = [a for a in facts["actions"] if a["type"] == "schedule_maintenance"]
+        zones_needing_decision = []
+        for zone in dict.fromkeys(a["zone"] for a in risk_actions):
+            own = [a for a in risk_actions if a["zone"] == zone]
+            largest = max(own, key=lambda a: a["mw_q90"])
+            zones_needing_decision.append(
+                {
+                    "zone": zone,
+                    "risk_windows": len(own),
+                    "action_types": sorted({a["type"] for a in own}),
+                    "largest_window": {k: largest[k] for k in ("type", "start", "end", "to_start", "to_end", "mw_q90", "mw_q50")},
+                }
+            )
+        brief_facts = {
+            "forecast_origin": facts["forecast_origin"],
+            "critic_verdict": facts["critic_verdict"],
+            "critic_reasons": facts["critic_reasons"],
+            "plan_resolves_all_checks": facts["plan_resolves_all_checks"],
+            "zones_needing_decision": zones_needing_decision,
+            "maintenance": {
+                "windows": len(maintenance),
+                "example": {k: maintenance[0][k] for k in ("zone", "start", "end", "mw_q50", "mw_q90")} if maintenance else None,
+            },
+        }
         state.summary = planner.template_summary(fmt_ts(state.origin), state.critic, state.actions)
         if use_llm:
             try:
@@ -335,7 +363,7 @@ def drafter_agent(state: RunState, s: Settings, use_llm: bool) -> dict:
                     s.subagent_model,
                     [
                         {"role": "system", "content": DRAFTER_SYSTEM},
-                        {"role": "user", "content": json.dumps(facts, default=str)},
+                        {"role": "user", "content": json.dumps(brief_facts, default=str)},
                     ],
                 )
                 state.summary = _text(message.content) or state.summary
