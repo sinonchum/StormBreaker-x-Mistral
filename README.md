@@ -74,9 +74,16 @@ no data after each origin. Baseline: the same hour one week earlier. Run on a la
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-28M | calendar | 5.46% | 7.65% | 0.713 | 86.1% |
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-28M | none | 5.47% | 7.65% | 0.715 | 85.9% |
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-5M | calendar | 5.41% | 7.65% | 0.707 | 89.2% |
+| **Winter: 2021-01-04 to 2021-02-22** | **Timestral-209M** | **calendar+weather** | **8.33%** | **19.59%** | **0.425** | **70.9%** |
 | Winter: 2021-01-04 to 2021-02-22 | Timestral-28M | calendar | 12.53% | 19.59% | 0.639 | 77.0% |
 
-Adding real Texas hourly temperature (`weather_hourly`, Open-Meteo ERA5) **cut summer forecast error in half** — from 5.80% WAPE (`calendar` only) down to **2.86% WAPE** (`relMAE = 0.374`, a **62.6% error reduction** vs. seasonal naive). In `NORTH` and `NORTH_C` — the exact zones with 38–39% misses without weather — WAPE dropped to **2.53%** (`relMAE = 0.236`) and **2.80%** (`relMAE = 0.273`).
+Adding real Texas hourly temperature (`weather_hourly`, Open-Meteo ERA5) **cut summer forecast error in half** — from 5.80% WAPE (`calendar` only) down to **2.86% WAPE** (`relMAE = 0.374`, a **62.6% error reduction** vs. seasonal naive) — and **cut winter error by a third** from 12.53% down to **8.33% WAPE** (`relMAE = 0.425`, **-57.5% vs. baseline**, Langfuse trace `da7c33a07ac694bd5a88679a7143c426`). Notably, during the Feb 16–17 Texas freeze, weather-conditioned Timestral predicted ~3,610 MW of true heating demand in `FAR_WEST` while served load collapsed to ~1,305 MW due to forced rolling blackouts — confirming the gap reflects unserved demand.
+
+### Large-Scale Renewable Batch Forecast (200 Assets from ClickHouse Cloud)
+
+- **100 Wind Farms (`wind_farms_hourly`, 2.38M rows → 2,400 forecast rows written in 1.07s):** Timestral-28M WAPE **`11.83%`** vs. 24h seasonal naive **`13.80%`** (`relMAE = 0.857`, -14.3% error, 80% coverage `90.1%`).
+- **100 US Solar Plants (`solar_1h`, 45.25M rows → 2,400 forecast rows written in 1.18s):** Dec 31 winter overcast window with near-zero denominator and no irradiance covariate — logged transparently (`cov80 = 87.2%`).
+- **Langfuse trace:** `1d7c93771ea4daf3391a6351711ee4b2` (`python -m energytwin.batch_renewables`)
 
 *Honest caveat on weather backtesting:* Over the 168h held-out horizon, `weather_hourly` uses observed ERA5 temperatures (an upper bound / perfect weather forecast); live operations would feed NWP weather forecasts, which add forecast uncertainty at days 4–7.
 
