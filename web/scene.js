@@ -431,7 +431,7 @@ export function createScene(container, labelLayer, onSelect) {
       // The selected label carries the zone card: keep the whole card inside the scene.
       const sel = c.id === selectedId, lw = sel ? c.label.offsetWidth : 0, lh = sel ? c.label.offsetHeight : 0;
       const x = sel ? Math.min(Math.max(((v.x + 1) / 2) * width, lw / 2 + 8), width - lw / 2 - 8) : ((v.x + 1) / 2) * width;
-      const y = Math.max(((1 - v.y) / 2) * height, lh + 8);
+      const y = Math.max(((1 - v.y) / 2) * height, lh + (sel ? 60 : 8)); // the card stays clear of the legend
       c.label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
     }
   }

@@ -297,3 +297,28 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   #time-sub { display: none; }
   #legend { gap: 10px; padding: 6px 12px; }
 }
+
+/* Link between the twin and the solar map */
+a.nav-btn { padding: 3px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 12px; white-space: nowrap; }
+a.nav-btn:hover { background: var(--surface-3); text-decoration: none; }
+
+/* Solar map page */
+body.solar-page { overflow: hidden; }
+body.solar-page header { gap: 10px 14px; }
+body.solar-page .seg button.active, body.solar-page .seg button.active:hover:not(:disabled) { background: #fff; color: #0a0e14; font-weight: 600; }
+.solar-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+#map { height: 100%; min-height: 0; margin: 0 4px 12px 16px; border-radius: var(--radius); overflow: hidden; background: #0e151d; }
+header label.row { width: auto; margin: 0; color: var(--text); font-size: 12px; }
+header label.row input { width: auto; }
+#solar-side { min-height: 0; overflow-y: auto; margin: 0 16px 12px 8px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+#solar-side .stats { grid-template-columns: 1fr 1fr; }
+#solar-status { margin: 0 0 8px; }
+.map-legend { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 12px; }
+.map-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: middle; }
+.map-legend .plant-tx { background: #f59e0b; }
+.map-legend .plant-us { background: #60a5fa; }
+.map-legend .zone-city { background: #2dd4bf; }
+#state-list, #note-list { padding-left: 16px; }
+#note-list { color: var(--muted); }
+.mapboxgl-popup-content { color: #0b1016; font: 12px/1.4 system-ui, sans-serif; }
+.mapboxgl-popup-content b { display: block; margin-bottom: 2px; }

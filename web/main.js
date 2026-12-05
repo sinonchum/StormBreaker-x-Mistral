@@ -389,14 +389,14 @@ function renderZoneCard() {
   const over = z.hours.filter((x) => x.flag === 'blocked').length;
   const acts = (state.twin.plan?.actions ?? []).filter((a) => a.zone === z.id);
   const shifts = acts.filter((a) => a.type === 'shift_load').length, other = acts.length - shifts;
-  zoneCard.replaceChildren(
+  zoneCard.replaceChildren(...[
     row('High case', mwText(h.q90)),
     row('Record load', mwText(z.design_peak_mw)),
     row(room != null && room < 0 ? 'Above record by' : 'Room left', room == null ? 'n/a' : mwText(Math.abs(room)), room != null && room < 0 ? 'bad' : 'good'),
     row('Hours above record', `${over} this week`, over ? 'bad' : 'good'),
     row('Plan', acts.length ? [shifts && plural(shifts, 'shift'), other && plural(other, 'other action')].filter(Boolean).join(', ') : 'no action'),
     state.planView && el('div', { class: 'zc-note', text: 'with the plan applied' }),
-  );
+  ].filter(Boolean));
   if (zoneCard.parentNode !== host) host.append(zoneCard);
 }
 

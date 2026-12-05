@@ -84,6 +84,8 @@ class Settings:
     langfuse_public_key: str = field(default_factory=lambda: _env("LANGFUSE_PUBLIC_KEY"))
     langfuse_secret_key: str = field(default_factory=lambda: _env("LANGFUSE_SECRET_KEY"))
     langfuse_base_url: str = field(default_factory=lambda: _env("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"))
+    # Public Mapbox token for the solar map page. Empty hides the basemap; plant data still loads.
+    mapbox_token: str = field(default_factory=lambda: _env("MAPBOX_ACCESS_TOKEN"))
 
     # --- Critic thresholds --------------------------------------------------------------------------
     # Design peak = the highest hourly load the zone has served up to the forecast origin (its record).
