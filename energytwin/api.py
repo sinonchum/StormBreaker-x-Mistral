@@ -219,6 +219,9 @@ SCENARIO_ORIGINS = {
     "heatwave_peak": "2019-08-08 00:00:00",  # August 2019 Texas heat: Critic blocks for a human
     "normal_operations": "2018-07-16 00:00:00",  # an ordinary summer week: Critic approves
 }
+# weather_hourly starts on 2018-01-01 and a forecast reads a year of context, so with weather covariates the
+# 2018 week is not covered. This 2019 week is, and the Critic approves it with calendar+weather.
+SCENARIO_ORIGINS_WEATHER = {"normal_operations": "2019-10-14 00:00:00"}
 SCENARIO_ALIASES = {
     "heatwave": "heatwave_peak",
     "texas_heatwave_peak": "heatwave_peak",
@@ -254,7 +257,10 @@ def post_run_scenario(body: ScenarioRequest) -> dict:
     zone = body.zone.strip().upper()
     if zone not in ZONES:
         raise HTTPException(422, {"error": f"unknown zone {body.zone!r}", "valid_zones": list(ZONES)})
-    twin = post_run(RunRequest(origin=SCENARIO_ORIGINS[scenario], offline=body.offline, covariates=body.covariates))
+    origin = SCENARIO_ORIGINS[scenario]
+    if "weather" in body.covariates:
+        origin = SCENARIO_ORIGINS_WEATHER.get(scenario, origin)
+    twin = post_run(RunRequest(origin=origin, offline=body.offline, covariates=body.covariates))
     with _lock:
         row = agents.load_decision(database(), twin["decision_id"]) or {}
     zone_twin = next((z for z in twin["zones"] if z["id"] == zone), None)
