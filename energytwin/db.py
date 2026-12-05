@@ -22,7 +22,9 @@ from .config import Settings, get_settings
 
 log = logging.getLogger("energytwin.db")
 
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "sql" / "001_schema.sql"
+SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
+SHARED_SCHEMA_FILE = SQL_DIR / "schema.sql"  # the team's tables, used as they are
+V1_SCHEMA_FILE = SQL_DIR / "v1_additions.sql"  # extra table and view of this pipeline
 JSON_SETTINGS = "output_format_json_quote_64bit_integers=0, output_format_json_quote_denormals=1"
 
 
@@ -127,7 +129,13 @@ class Database:
 
     def init_schema(self) -> None:
         """Create the database, tables and views if they are missing."""
-        text = SCHEMA_FILE.read_text()
+        shared = "\n".join(line for line in SHARED_SCHEMA_FILE.read_text().splitlines() if not line.strip().startswith("--"))
+        if self.db != "energytwin":
+            shared = shared.replace("energytwin.", f"{self.db}.").replace("DATABASE IF NOT EXISTS energytwin", f"DATABASE IF NOT EXISTS {self.db}")
+        for statement in shared.split(";"):
+            if statement.strip():
+                self.command(statement.strip(), label="schema")
+        text = V1_SCHEMA_FILE.read_text()
         replacements = {
             "{db}": self.db,
             "{ercot_table}": self.s.ercot_table,

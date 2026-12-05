@@ -42,8 +42,8 @@ ZONES: dict[str, dict] = {
 }
 
 # Quantile levels stored for every forecast step (all are native Timestral levels).
-QUANTILES: tuple[float, ...] = (0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
-QUANTILE_COLUMNS: tuple[str, ...] = ("q05", "q10", "q25", "q50", "q75", "q90", "q95")
+QUANTILES: tuple[float, ...] = (0.10, 0.25, 0.50, 0.75, 0.90)
+QUANTILE_COLUMNS: tuple[str, ...] = ("q10", "q25", "q50", "q75", "q90")
 
 
 @dataclass(frozen=True)
@@ -60,9 +60,9 @@ class Settings:
 
     # --- Source table (names follow autogluon/chronos_datasets, long format) -------------------
     ercot_table: str = field(default_factory=lambda: _env("ERCOT_TABLE", "ercot_hourly"))
-    col_id: str = field(default_factory=lambda: _env("ERCOT_COL_ID", "id"))
-    col_ts: str = field(default_factory=lambda: _env("ERCOT_COL_TS", "timestamp"))
-    col_value: str = field(default_factory=lambda: _env("ERCOT_COL_VALUE", "target"))
+    col_id: str = field(default_factory=lambda: _env("ERCOT_COL_ID", "zone"))
+    col_ts: str = field(default_factory=lambda: _env("ERCOT_COL_TS", "ts"))
+    col_value: str = field(default_factory=lambda: _env("ERCOT_COL_VALUE", "load_mw"))
 
     # --- Timestral ------------------------------------------------------------------------------
     timestral_model: str = field(default_factory=lambda: _env("TIMESTRAL_MODEL", "mistralai/Timestral-209M"))

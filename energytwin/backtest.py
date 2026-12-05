@@ -12,7 +12,7 @@ import datetime as dt
 import logging
 
 from . import tracing
-from .config import QUANTILE_COLUMNS, QUANTILES, Settings
+from .config import Settings
 from .db import Database, fmt_ts
 from .forecast import forecast_zones
 
@@ -25,15 +25,12 @@ def backtest_origins(last_ts: dt.datetime, n_origins: int, horizon: int, step_ho
     return [last_origin - dt.timedelta(hours=step_hours * k) for k in reversed(range(n_origins))]
 
 
-def _pinball_sql() -> str:
-    terms = [
-        f"greatest({level} * (actual - {col}), ({level} - 1) * (actual - {col}))"
-        for level, col in zip(QUANTILES, QUANTILE_COLUMNS)
-    ]
-    return "(" + " + ".join(terms) + f") / {len(terms)}"
+def _pinball_sql(level: float, col: str) -> str:
+    return f"avg(greatest({level} * (actual - {col}), ({level} - 1) * (actual - {col})))"
 
 
 def metrics_sql(db: Database, run_id: str, per_series: bool) -> str:
+    """Metrics in the layout of the shared `backtest_runs` table. WAPE and coverage are fractions."""
     series = "series_id" if per_series else "'ALL'"
     group = "run_id, dataset, series_id" if per_series else "run_id, dataset"
     return f"""
@@ -41,32 +38,41 @@ def metrics_sql(db: Database, run_id: str, per_series: bool) -> str:
             run_id,
             dataset,
             {series} AS series_id,
-            any(model) AS model,
-            any(model_size) AS model_size,
-            any(covariates) AS covariates,
-            max(step) AS horizon,
-            uniqExact(origin) AS n_origins,
-            count() AS n_points,
-            min(origin) AS first_origin,
-            max(origin) AS last_origin,
+            any(model_name) AS model_name,
+            max(step) AS horizon_hours,
             avg(abs_err) AS mae,
             avg(abs_err / nullIf(abs(actual), 0)) AS mape,
             sum(abs_err) / sum(abs(actual)) AS wape,
-            2 * sum({_pinball_sql()}) / sum(abs(actual)) AS pinball,
-            avg(actual >= q10 AND actual <= q90) AS coverage80,
-            avg(naive_abs_err) AS naive_mae,
-            sum(naive_abs_err) / sum(abs(actual)) AS naive_wape,
-            avg(abs_err) / avg(naive_abs_err) AS rel_mae
+            {_pinball_sql(0.5, 'q50')} AS pinball_q50,
+            {_pinball_sql(0.9, 'q90')} AS pinball_q90,
+            avg(actual >= q10 AND actual <= q90) AS coverage_80,
+            avg(naive_abs_err) AS baseline_mae,
+            sum(naive_abs_err) / sum(abs(actual)) AS baseline_wape,
+            100 * (1 - sum(abs_err) / sum(naive_abs_err)) AS improvement_pct
         FROM {db.t('forecast_errors')}
-        WHERE run_id = '{run_id}' AND stage = 'backtest'
+        WHERE run_id = '{run_id}'
         GROUP BY {group}
     """
 
 
 METRIC_COLUMNS = (
-    "run_id, dataset, series_id, model, model_size, covariates, horizon, n_origins, n_points, "
-    "first_origin, last_origin, mae, mape, wape, pinball, coverage80, naive_mae, naive_wape, rel_mae"
+    "run_id, dataset, series_id, model_name, horizon_hours, mae, mape, wape, pinball_q50, pinball_q90, "
+    "coverage_80, baseline_mae, baseline_wape, improvement_pct"
 )
+
+# The rest of the code keeps its own names for these columns.
+READ_COLUMNS = (
+    "series_id, run_id, model_name, horizon_hours, mae, mape, wape, pinball_q50, pinball_q90, coverage_80 AS coverage80, "
+    "baseline_mae AS naive_mae, baseline_wape AS naive_wape, mae / baseline_mae AS rel_mae, improvement_pct"
+)
+
+
+def count_origins(db: Database, run_id: str) -> int:
+    rows = db.query(
+        f"SELECT uniqExact(target_ts - toIntervalHour(horizon_step)) AS n FROM {db.t('forecasts')} WHERE run_id = '{run_id}'",
+        label="count_origins",
+    )
+    return int(rows[0]["n"]) if rows else 0
 
 
 def run_backtest(
@@ -102,7 +108,7 @@ def run_backtest(
             label="backtest_metrics_all",
         )
         rows = db.query(
-            f"SELECT * FROM {db.t('backtest_runs')} WHERE run_id = '{run_id}' ORDER BY series_id = 'ALL' DESC, series_id",
+            f"SELECT {READ_COLUMNS} FROM {db.t('backtest_runs')} WHERE run_id = '{run_id}' ORDER BY series_id = 'ALL' DESC, series_id",
             label="backtest_read",
         )
         misses = worst_misses(db, run_id, limit=10)
@@ -134,7 +140,7 @@ def worst_misses(db: Database, run_id: str, limit: int = 10) -> list[dict]:
                round(q90, 1) AS q90, round(abs_err / abs(actual), 4) AS rel_err,
                actual < q10 OR actual > q90 AS outside_80
         FROM {db.t('forecast_errors')}
-        WHERE run_id = '{run_id}' AND stage = 'backtest'
+        WHERE run_id = '{run_id}'
         ORDER BY abs_err / abs(actual) DESC
         LIMIT {int(limit)}
         """,
@@ -146,24 +152,29 @@ def latest_backtest(db: Database, s: Settings) -> dict[str, dict]:
     """Most recent backtest metrics per zone (and 'ALL'), or an empty dict."""
     rows = db.query(
         f"""
-        SELECT series_id, run_id, wape, naive_wape, coverage80, mae, rel_mae, covariates, model_size, n_origins
+        SELECT {READ_COLUMNS}
         FROM {db.t('backtest_runs')}
         WHERE dataset = '{s.ercot_table}' AND run_id = (
-            SELECT argMax(run_id, made_at) FROM {db.t('backtest_runs')} WHERE dataset = '{s.ercot_table}'
+            SELECT argMax(run_id, created_at) FROM {db.t('backtest_runs')} WHERE dataset = '{s.ercot_table}'
         )
         """,
         label="latest_backtest",
     )
-    return {row["series_id"]: row for row in rows}
+    result = {row["series_id"]: row for row in rows}
+    if rows:
+        n = count_origins(db, rows[0]["run_id"])
+        for row in rows:
+            row["n_origins"] = n
+    return result
 
 
 def format_report(result: dict) -> str:
     lines = [f"Backtest {result['run_id']}", f"origins: {result['origins'][0]} .. {result['origins'][-1]} ({len(result['origins'])} weekly windows)", ""]
-    lines.append(f"{'zone':<10}{'WAPE':>8}{'naive':>8}{'relMAE':>8}{'MAE':>10}{'cov80':>8}{'pinball':>9}")
+    lines.append(f"{'zone':<10}{'WAPE':>8}{'naive':>8}{'relMAE':>8}{'MAE':>10}{'cov80':>8}{'pin50':>9}")
     for row in result["metrics"]:
         lines.append(
             f"{row['series_id']:<10}{row['wape']:>8.3%}{row['naive_wape']:>8.3%}{row['rel_mae']:>8.3f}"
-            f"{row['mae']:>10.1f}{row['coverage80']:>8.1%}{row['pinball']:>9.4f}"
+            f"{row['mae']:>10.1f}{row['coverage80']:>8.1%}{row['pinball_q50']:>9.1f}"
         )
     lines += ["", "Worst misses (relative error):"]
     for miss in result["worst_misses"][:5]:

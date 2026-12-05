@@ -48,7 +48,7 @@ def load_ercot(db: Database, s: Settings, force: bool = False) -> int:
     if existing:
         db.command(f"TRUNCATE TABLE {table}")
 
-    frame = fetch_ercot_long().dropna(subset=["target"])
+    frame = fetch_ercot_long().dropna(subset=["target"])  # the shared table holds clean rows only
     columns = f"{s.col_id}, {s.col_ts}, {s.col_value}"
     if db._local is not None:
         with tempfile.TemporaryDirectory() as tmp:
