@@ -2,16 +2,18 @@
 // that hour. It answers "where and when is the problem" without scrubbing through the week.
 import { clamp, isNum, parseTs, fmtDay } from './util.js';
 
-const ROW = 11, GAP = 2, AXIS = 16;
+const ROW = 16, GAP = 3, AXIS = 16; // keep in step with #strip-zones in style.css
 export const ROW_PITCH = ROW + GAP;
 export const STRIP_COLORS = { blocked: '#ef4444', fixed: '#2dd4bf', target: '#7aa7ff', maint: '#aeb9c7', warn: 'rgba(245, 158, 11, 0.5)' };
 const BG = '#0a0e14';
 
 const rowsHeight = (n) => n * ROW_PITCH - GAP;
 
-// `marks[zoneId][hourIndex]` is 'fixed', 'target', 'maint' or null; pass null to draw the plain forecast.
+// `marks[zoneId][hourIndex]` is 'fixed' or null; pass null to draw the plain forecast.
+// `actions` are the plan's actions as { id, row, a, b, ta, tb, type } in hour indexes (ta/tb: where a
+// shift moves the load to); `activeId` is drawn highlighted.
 // Returns the width of one cell in CSS pixels (0 if the canvas is not laid out yet).
-export function drawStrip(canvas, zones, { hour, zoneId, marks }) {
+export function drawStrip(canvas, zones, { hour, zoneId, marks, actions = [], activeId = null }) {
   const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = rowsHeight(zones.length) + AXIS;
   if (!w || !zones.length) return 0;
   canvas.style.height = `${h}px`;
@@ -41,12 +43,38 @@ export function drawStrip(canvas, zones, { hour, zoneId, marks }) {
         g.fillStyle = `rgba(132, 160, 190, ${(0.07 + 0.26 * u).toFixed(3)})`;
       }
       g.fillRect(x, y, width, ROW);
-      if (mark === 'target' || mark === 'maint') {
-        g.fillStyle = STRIP_COLORS[mark];
-        g.fillRect(x, y + ROW - 3, width, 3);
-      }
     });
   });
+
+  // The plan's actions, in the row of their zone. A load shift is a dot on the hours it takes load
+  // from, a line along the bottom of the row, and a bar on the hours it moves the load to. A
+  // maintenance window is an outlined box.
+  for (const act of actions) {
+    const y = act.row * ROW_PITCH, active = act.id === activeId;
+    const x0 = edge(act.a), x1 = edge(act.b + 1);
+    if (act.type === 'schedule_maintenance') {
+      g.strokeStyle = active ? '#fff' : STRIP_COLORS.maint;
+      g.lineWidth = active ? 2 : 1.25;
+      g.strokeRect(x0 + 0.5, y + 2.5, Math.max(x1 - x0 - 1, 2), ROW - 5);
+      continue;
+    }
+    const color = active ? '#fff' : STRIP_COLORS.target, base = y + ROW - 2;
+    g.fillStyle = g.strokeStyle = color;
+    g.fillRect(x0, y, x1 - x0, active ? 3 : 2); // cap on the source hours
+    if (act.ta != null) {
+      const t0 = edge(act.ta), t1 = edge(act.tb + 1), from = (x0 + x1) / 2, to = (t0 + t1) / 2;
+      g.lineWidth = active ? 2 : 1.25;
+      g.beginPath();
+      g.moveTo(from, y + 2);
+      g.lineTo(from, base);
+      g.lineTo(to, base);
+      g.stroke();
+      g.fillRect(t0, base - 2, t1 - t0, 4); // bar on the target hours
+      g.beginPath();
+      g.arc(from, y + 4.5, active ? 3 : 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
 
   // Day boundaries and labels.
   g.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -89,4 +117,15 @@ export function stripCellAt(canvas, clientX, clientY, zoneCount, hourCount) {
   const hour = clamp(Math.floor(((clientX - rect.left) / rect.width) * hourCount), 0, hourCount - 1);
   const r = Math.floor((clientY - rect.top) / ROW_PITCH);
   return { hour, row: r >= 0 && r < zoneCount ? r : null };
+}
+
+// The action under the pointer (its source hours, its target hours, or the line between them), or null.
+export function stripActionAt(canvas, clientX, clientY, actions, zoneCount, hourCount) {
+  const { hour, row } = stripCellAt(canvas, clientX, clientY, zoneCount, hourCount);
+  if (row == null) return null;
+  const inRow = actions.filter((act) => act.row === row);
+  const on = (act) => (hour >= act.a && hour <= act.b) || (act.ta != null && hour >= act.ta && hour <= act.tb);
+  const lower = (clientY - canvas.getBoundingClientRect().top) % ROW_PITCH > ROW - 6;
+  const between = (act) => act.ta != null && hour > Math.min(act.b, act.tb) && hour < Math.max(act.a, act.ta);
+  return inRow.find(on) ?? (lower ? inRow.find(between) : null) ?? null;
 }
