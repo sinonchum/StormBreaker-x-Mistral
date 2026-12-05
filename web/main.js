@@ -1,7 +1,7 @@
 // EnergyTwin AI frontend: state, API calls and the side panels. The 3D scene lives in scene.js.
 import { clamp, isNum, fmtMW, fmtPct, fmtTs, tsToIdx } from './util.js';
 import { drawChart, chartIndexAt } from './chart.js';
-import { drawStrip, stripCellAt, STRIP_COLORS } from './strip.js';
+import { drawStrip, stripCellAt, stripActionAt, STRIP_COLORS } from './strip.js';
 import * as mock from './mock.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +23,8 @@ const state = {
   firstLoad: true,
   planView: false, // week strip: false = the forecast, true = the forecast with the plan's effect marked
   risk: null, // week-level numbers derived from the twin, see weekRisk()
+  stripActions: [], // the plan's actions in hour indexes, for the week strip
+  actionId: null, // the action highlighted on the strip and in the list
   planZones: null, // the zones with the plan's actions applied, see applyPlan()
 };
 
@@ -104,6 +106,11 @@ function applyTwin(twin) {
   state.hour = clamp(state.hour, 0, horizon() - 1);
   state.risk = weekRisk(twin);
   state.planZones = applyPlan(twin);
+  state.stripActions = (twin.plan?.actions ?? []).map((a) => {
+    const row = twin.zones.findIndex((z) => z.id === a.zone), hrs = twin.zones[row]?.hours ?? [];
+    return { id: a.id, type: a.type, row, a: tsToIdx(a.start, hrs), b: tsToIdx(a.end ?? a.start, hrs), ta: a.to_start ? tsToIdx(a.to_start, hrs) : null, tb: a.to_start ? tsToIdx(a.to_end ?? a.to_start, hrs) : null, action: a };
+  }).filter((x) => x.row >= 0 && x.a != null && x.b != null);
+  if (!state.stripActions.some((x) => x.id === state.actionId)) state.actionId = null;
   if (!twin.whatif) state.savedRisk = state.risk; // what a test is compared against
   renderAll();
 }
@@ -244,10 +251,9 @@ function renderStripFrame() {
   const legend = [sw(STRIP_COLORS.blocked, 'above record (high case)'), sw(STRIP_COLORS.warn, 'within 5% of record, or wide uncertainty'), sw('rgba(132, 160, 190, 0.3)', 'normal')];
   if (state.planView) {
     if (r.resolves) legend.push(sw(STRIP_COLORS.fixed, 'cleared by the plan'));
-    legend.push(sw(STRIP_COLORS.target, 'load moved here', true), sw(STRIP_COLORS.maint, 'maintenance window', true));
-  } else {
-    legend.push(el('span', { text: 'Click a cell to open that zone and hour.' }));
   }
+  legend.push(sw(STRIP_COLORS.target, 'load shift: from the dot to the bar', true), sw(STRIP_COLORS.maint, 'maintenance window', true),
+    el('span', { text: 'Click a cell or an action.' }));
   $('strip-legend').replaceChildren(...legend);
   const after = (state.planZones ?? []).reduce((n, z) => n + z.hours.filter((h) => h.flag === 'blocked').length, 0);
   $('strip-count').textContent = state.planView
@@ -260,7 +266,7 @@ function renderStripFrame() {
 
 function drawWeekStrip() {
   if (!state.twin) return;
-  const cell = drawStrip($('strip'), zones(), { hour: state.hour, zoneId: state.zoneId, marks: state.planView ? state.risk.marks : null });
+  const cell = drawStrip($('strip'), zones(), { hour: state.hour, zoneId: state.zoneId, marks: state.planView ? state.risk.marks : null, actions: state.stripActions, activeId: state.actionId });
   if (cell) { // the 14px thumb's centre sits on the centre of the selected hour's cell
     const inset = (cell / 2 - 7).toFixed(2);
     $('slider').style.margin = `0 ${inset}px`;
@@ -275,9 +281,15 @@ function showStripTip(e) {
   if (!h) return void ($('strip-tip').hidden = true);
   const share = isNum(z.design_peak_mw) && z.design_peak_mw > 0 ? ` = ${fmtPct(h.q90 / z.design_peak_mw)} of record` : '';
   const mark = state.planView ? state.risk.marks[z.id]?.[hour] : null;
-  const note = mark === 'fixed' ? 'cleared by the plan' : mark === 'target' ? 'the plan moves load here' : mark === 'maint' ? 'maintenance window' : flagWord(h.flag);
+  const note = mark === 'fixed' ? 'cleared by the plan' : flagWord(h.flag);
+  const hit = stripActionAt($('strip'), e.clientX, e.clientY, state.stripActions, zs.length, horizon()), a = hit?.action;
+  const actText = !a ? '' : a.type === 'schedule_maintenance'
+    ? `${a.id}: maintenance window, ${fmtTs(a.start)} to ${fmtTs(a.end)}`
+    : `${a.id}: move ${mwText(a.mw_q90)} from ${fmtTs(a.start)} to ${fmtTs(a.to_start)}`;
+  $('strip').style.cursor = 'pointer';
   const tip = $('strip-tip'), wrap = $('strip-wrap').getBoundingClientRect();
-  tip.replaceChildren(el('b', { text: `${z.name ?? z.id} \u00b7 ${fmtTs(h.ts)}` }), el('span', { text: `High case ${mwText(h.q90)}${share} \u00b7 ${note}` }));
+  tip.replaceChildren(el('b', { text: `${z.name ?? z.id} \u00b7 ${fmtTs(h.ts)}` }), el('span', { text: `High case ${mwText(h.q90)}${share} \u00b7 ${note}` }),
+    actText && el('span', { class: 'tip-action', text: actText }));
   tip.hidden = false;
   tip.style.left = `${clamp(e.clientX - wrap.left, tip.offsetWidth / 2, wrap.width - tip.offsetWidth / 2)}px`;
 }
@@ -480,7 +492,7 @@ function actionCard(a) {
     isNum(a.mw_q90) && (maint ? `Expected load up to ${fmtMW(a.mw_q90)} MW in the high case` : `Move ${fmtMW(a.mw_q90)} MW in the high case (q90)`),
     isNum(a.mw_q50) && (maint ? `${fmtMW(a.mw_q50)} MW typical` : `${fmtMW(a.mw_q50)} MW in the typical case`),
   ].filter(Boolean).join(', ');
-  return el('li', { class: 'action', tabindex: '0', role: 'button', title: 'Show this zone and hour', onclick: () => jumpToAction(a), onkeydown: (e) => { if (e.key === 'Enter') jumpToAction(a); } },
+  return el('li', { class: `action${a.id === state.actionId ? ' current' : ''}`, 'data-action': a.id, tabindex: '0', role: 'button', title: 'Show this zone and hour', onclick: () => jumpToAction(a), onkeydown: (e) => { if (e.key === 'Enter') jumpToAction(a); } },
     el('div', { class: 'action-head' },
       el('span', { class: 'tag', text: ACTION_LABELS[a.type] ?? a.type ?? 'Action' }),
       el('strong', { text: zoneById(a.zone)?.name ?? a.zone ?? 'n/a' }),
@@ -552,11 +564,27 @@ function setPlaying(on) {
   $('play').textContent = on ? 'Pause' : 'Play';
 }
 
-function jumpToAction(a) {
+// One action is "current" at a time: highlighted on the strip and in the list.
+function markAction(id) {
+  state.actionId = id;
+  for (const card of $('actions').children) card.classList.toggle('current', card.dataset.action === id);
+}
+
+function jumpToAction(a, hour) {
   setPlaying(false);
+  markAction(a.id);
   selectZone(a.zone);
-  const i = tsToIdx(a.start, zone()?.hours ?? []);
+  const i = hour ?? tsToIdx(a.start, zone()?.hours ?? []);
   if (i != null) setHour(i);
+}
+
+// From the strip: also bring the action's card into view and open its reasoning.
+function openActionCard(a, hour) {
+  jumpToAction(a, hour);
+  const card = [...$('actions').children].find((c) => c.dataset.action === a.id);
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 async function decide(status) {
@@ -617,7 +645,15 @@ function wire() {
     if (withZone && cell.row != null) selectZone(zs[cell.row].id);
     setHour(cell.hour);
   };
-  strip.addEventListener('pointerdown', (e) => { if (!state.twin) return; setPlaying(false); strip.setPointerCapture?.(e.pointerId); pick(e, true); });
+  strip.addEventListener('pointerdown', (e) => {
+    if (!state.twin) return;
+    setPlaying(false);
+    strip.setPointerCapture?.(e.pointerId);
+    const zs = zones(), hit = stripActionAt(strip, e.clientX, e.clientY, state.stripActions, zs.length, horizon());
+    if (hit) return openActionCard(hit.action, stripCellAt(strip, e.clientX, e.clientY, zs.length, horizon()).hour);
+    markAction(null);
+    pick(e, true);
+  });
   strip.addEventListener('pointermove', (e) => { if (!state.twin) return; if (e.buttons & 1) pick(e, false); showStripTip(e); });
   strip.addEventListener('pointerleave', () => { $('strip-tip').hidden = true; });
   new ResizeObserver(drawWeekStrip).observe(strip);
