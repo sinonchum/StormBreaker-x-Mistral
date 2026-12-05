@@ -218,4 +218,5 @@ tests/           deterministic parts, no network needed
 - [Project Proposal & Architecture](docs/project-proposal.md)
 - [Work Division & Acceptance Testing](docs/work-division-and-acceptance.md)
 - [Data notes](docs/data-notes.md)
+- [Decision flow and how to read a trace (ZH / EN)](docs/how-it-works.md)
 - [Track Selection Analysis (EN / FR / ZH)](docs/track-analysis.md)
