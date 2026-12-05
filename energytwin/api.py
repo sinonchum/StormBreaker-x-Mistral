@@ -112,5 +112,59 @@ def get_backtest() -> dict:
         return {"metrics": latest_backtest(database(), get_settings())}
 
 
+@app.get("/api/health")
+def get_health() -> dict:
+    with _lock:
+        s = get_settings()
+        db = database()
+        rows = db.query(
+            f"""
+            SELECT name, total_rows
+            FROM system.tables
+            WHERE database = '{db.db}' AND total_rows IS NOT NULL
+            ORDER BY name
+            """,
+            label="health_tables",
+        )
+        counts = {r["name"]: int(r["total_rows"]) for r in rows}
+        return {
+            "status": "ok",
+            "clickhouse_backend": db.backend,
+            "database": db.db,
+            "total_rows": sum(counts.values()),
+            "tables": counts,
+            "timestral_model": s.timestral_model,
+            "mistral_enabled": s.mistral_enabled,
+            "langfuse_enabled": s.langfuse_enabled,
+        }
+
+
+@app.get("/api/eia-live")
+def get_eia_live() -> dict:
+    with _lock:
+        db = database()
+        load_rows = db.query(
+            f"SELECT timestamp, load, load_forecast, net_generation FROM {db.t('eia_load')} ORDER BY timestamp DESC LIMIT 24",
+            label="eia_live_load",
+        )
+        batt = db.query(
+            f"""
+            SELECT max(generation) AS max_discharge_mw, min(generation) AS max_charge_mw, count() AS hours
+            FROM {db.t('eia_fuel_mix')}
+            WHERE respondent = 'ERCO' AND fuel_type = 'Battery Storage'
+            """,
+            label="eia_live_battery",
+        )
+        gas = db.query(
+            f"SELECT timestamp, price FROM {db.t('eia_gas_prices')} ORDER BY timestamp DESC LIMIT 1",
+            label="eia_live_gas",
+        )
+        return {
+            "recent_24h": list(reversed(load_rows)),
+            "battery_storage": batt[0] if batt else None,
+            "natural_gas_spot_usd": gas[0] if gas else None,
+        }
+
+
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

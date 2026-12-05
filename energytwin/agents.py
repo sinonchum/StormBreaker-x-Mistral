@@ -378,7 +378,11 @@ def orchestrate(state: RunState, db: Database, s: Settings, use_llm: bool) -> No
         {"role": "system", "content": ORCHESTRATOR_SYSTEM},
         {
             "role": "user",
-            "content": f"{state.question}\n\nForecast origin (last observed hour): {fmt_ts(state.origin)}. Plan the following 168 hours.",
+            "content": (
+                f"{state.question}\n\n"
+                f"Forecast origin (last observed hour): {fmt_ts(state.origin)}. "
+                f"Plan the following 168 hours using covariates='{state.covariates}'."
+            ),
         },
     ]
     try:

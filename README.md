@@ -9,11 +9,13 @@
 
 **EnergyTwin AI** turns probabilistic grid forecasts into physically verified operational decisions before overloads occur.
 
-- **Data at Scale (ClickHouse Cloud — 48.87M+ rows):**
-  - `energytwin.ercot_hourly`: 1,238,976 rows — hourly load across 8 Texas weather zones (2004–2021)
+- **Data at Scale (Unified ClickHouse Cloud — 49.15M+ rows across 10 tables in `energytwin`):**
+  - `energytwin.ercot_hourly`: 1,238,832 clean rows — hourly load across 8 Texas weather zones (2004–2021)
+  - `energytwin.weather_hourly`: 257,280 rows — hourly Open-Meteo ERA5 `temperature_2m` for all 8 ERCOT zones (2018–2021)
   - `energytwin.wind_farms_hourly`: 2,380,986 rows — 337 wind farms (2019–2020)
   - `energytwin.solar_1h`: 45,254,160 rows — 5,166 US solar plants (2006)
-  - Output tables: `energytwin.forecasts`, `energytwin.backtest_runs`, `energytwin.agent_decisions`
+  - `energytwin.eia_load` (169 rows), `energytwin.eia_fuel_mix` (2,085 rows, incl. Battery Storage), `energytwin.eia_gas_prices` (2 rows) — live Nov/Dec 2026 ERCOT EIA data
+  - Output tables & view: `energytwin.forecasts`, `energytwin.backtest_runs`, `energytwin.agent_decisions`, `energytwin.forecast_errors`
 - **Probabilistic Forecasting (Timestral):** Zero-shot quantile forecasts (`q10`–`q90`) with held-out backtests benchmarked against seasonal naive baselines and transparent miss analysis.
 - **Multi-Agent Orchestration (Mistral Large 4):**
   - **Orchestrator (Mistral Large 4):** Plans investigation, delegates steps, synthesizes final prescription.
@@ -23,23 +25,22 @@
   - **Drafter Agent:** Produces operator-ready maintenance, load-shifting, and battery dispatch orders with `q50` / `q90` uncertainty ranges attached.
 - **Observability & Evaluation (Langfuse):** Full end-to-end trace of every prompt, SQL query, tool call, pandapower check, scored evaluation (backtest WAPE/MAE + physical constraint compliance), and per-run USD cost.
 
-## Status of the code (v1, built during the event)
+## Status of the code (v2 — Live Cloud Verified, built during the event)
 
 Everything in `energytwin/`, `sql/`, `web/` and `tests/` was written on December 5, 2026.
 
 | Part | State |
 |---|---|
-| ClickHouse schema: `forecasts`, `backtest_runs`, `agent_decisions`, view `forecast_errors` | Working |
-| Timestral forecast of the 8 ERCOT zones, forecast jointly, 168 hours ahead, 7 quantiles stored | Working |
-| Held-out backtest, metrics computed in SQL against a seasonal-naive baseline | Working, results below |
-| Critic: design-peak, forecast-range and backtest checks, plus pandapower AC power flow | Working |
-| Planner and Drafter: maintenance windows, load shifts, extra capacity, each with q50 and q90 figures | Working |
-| Decision record and human approval (recorded only, nothing is executed) | Working |
-| 3D twin and API | Working with real forecasts |
-| Mistral Large 4 orchestrator (tool calls) and LLM Drafter | Written, **not yet run with an API key** |
-| Langfuse tracing, scores and cost per run | Written, **not yet run with keys** |
-| Weather covariates | Table and code path exist, **no weather loaded yet** |
-| Solar and wind forecasts, battery dispatch | **Not implemented** (see Scope and limits) |
+| ClickHouse Cloud (`energytwin`, 49.15M+ rows across 10 tables + `forecast_errors` view) | **Live & Verified** |
+| Timestral-209M joint 8-zone forecast (168h, 7 quantiles stored in ClickHouse) | **Live & Verified** |
+| Weather covariates (`weather_hourly`, 257,280 rows Open-Meteo ERA5 `temperature_2m`) | **Live & Verified** (cut summer WAPE from 5.80% → **2.86%**) |
+| Held-out backtest computed in SQL against seasonal-naive baseline | **Live & Verified** (results below) |
+| Critic: design-peak, forecast-range, backtest & pandapower AC power flow | **Live & Verified** (blocks & re-checks plan) |
+| Planner & Drafter: maintenance windows, load shifts, extra capacity (`q50` + `q90`) | **Live & Verified** |
+| Mistral Large 4 (`mistral-large-4-0`) orchestrator (tool calls) & LLM Drafter | **Live & Verified** ($0.010–$0.018 / run) |
+| Langfuse tracing (21 spans/run), numeric eval scores & USD cost | **Live & Verified** (verified via Langfuse v2/v3 API) |
+| Live 2026 ERCOT EIA benchmark (`eia_load`, Battery Storage, Natural Gas spot) | **Live & Verified** (`python -m energytwin eia-bench`, `/api/eia-live`) |
+| 3D twin and FastAPI (`/api/twin`, `/api/whatif`, `/api/health`, `/api/eia-live`, HITL) | **Live & Verified** |
 
 ## Quickstart
 
@@ -68,13 +69,22 @@ no data after each origin. Baseline: the same hour one week earlier. Run on a la
 
 | Period (forecast origins) | Model | Covariates | WAPE | Seasonal-naive WAPE | Relative MAE | q10–q90 coverage (nominal 80%) |
 |---|---|---|---|---|---|---|
+| **Summer: 2021-07-07 to 2021-08-25** | **Timestral-209M** | **calendar+weather** | **2.86%** | **7.65%** | **0.374** | **84.2%** |
+| Summer: 2021-07-07 to 2021-08-25 | Timestral-209M | calendar | 5.80% | 7.65% | 0.758 | 81.4% |
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-28M | calendar | 5.46% | 7.65% | 0.713 | 86.1% |
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-28M | none | 5.47% | 7.65% | 0.715 | 85.9% |
 | Summer: 2021-07-07 to 2021-08-25 | Timestral-5M | calendar | 5.41% | 7.65% | 0.707 | 89.2% |
 | Winter: 2021-01-04 to 2021-02-22 | Timestral-28M | calendar | 12.53% | 19.59% | 0.639 | 77.0% |
 
-Timestral beats the baseline in every zone in both periods. Relative MAE per zone ranges from 0.60 to 0.91
-in summer and from 0.48 to 0.77 in winter.
+Adding real Texas hourly temperature (`weather_hourly`, Open-Meteo ERA5) **cut summer forecast error in half** — from 5.80% WAPE (`calendar` only) down to **2.86% WAPE** (`relMAE = 0.374`, a **62.6% error reduction** vs. seasonal naive). In `NORTH` and `NORTH_C` — the exact zones with 38–39% misses without weather — WAPE dropped to **2.53%** (`relMAE = 0.236`) and **2.80%** (`relMAE = 0.273`).
+
+*Honest caveat on weather backtesting:* Over the 168h held-out horizon, `weather_hourly` uses observed ERA5 temperatures (an upper bound / perfect weather forecast); live operations would feed NWP weather forecasts, which add forecast uncertainty at days 4–7.
+
+### Live End-to-End Agent Runs (Mistral Large 4 + Timestral-209M + ClickHouse Cloud + Langfuse)
+
+- **ERCOT Record Peak (`2019-08-08`, `calendar+weather`):** `Critic = BLOCKED_FOR_HUMAN` (Coast q90 +509 MW, Far West +72 MW, West +54 MW over design peak) → 12 `q90/q50` load-shift & capacity actions drafted and re-checked by Critic (all pass, CIGRE MV max loading `70.13%`) · Cost: **`$0.0178`** · Langfuse trace: `11b2da5cc008e7794fca7230846b01f4`
+- **Spring Expansion (`2019-05-13`, `calendar+weather`):** `Critic = BLOCKED_FOR_HUMAN` (Far West q90 +122 MW over historical record) → 4 `q90/q50` load-shift actions drafted and re-checked · Cost: **`$0.0101`** · Langfuse trace: `107e7f2aebf3c47594cc2d8c423d303f`
+- **Live 2026 ERCOT EIA Benchmark (`eia_load`, 24h holdout):** Timestral-209M WAPE **`1.55%`** (100% q10–q90 coverage, MAE 808 MW) vs. 24h naive `1.38%` (short 145h context) and official EIA tail `19.15%`, alongside live ERCOT battery storage (`+8,144 / -7,995 MW`) and `$3.14` natural gas spot price · Langfuse trace: `c7861e9ee0ea93453d4ac7ffb0859876`
 
 **Misses, stated plainly:**
 

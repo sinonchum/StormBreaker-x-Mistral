@@ -32,6 +32,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("load-ercot", help="load the ERCOT zone load from Hugging Face")
     p.add_argument("--force", action="store_true", help="reload even if the table has rows")
 
+    p = sub.add_parser("load-weather", help="load Texas hourly temperature_2m from Open-Meteo into weather_hourly")
+    p.add_argument("--start", default="2018-01-01")
+    p.add_argument("--end", default="2021-09-01")
+
+    p = sub.add_parser("eia-bench", help="benchmark Timestral vs official 2026 EIA load forecast in ClickHouse")
+    p.add_argument("--horizon", type=int, default=24)
+
     p = sub.add_parser("backtest", help="held-out backtest against the seasonal-naive baseline")
     p.add_argument("--origins", type=int, default=8, help="number of weekly windows (default 8)")
     p.add_argument("--end", help="last timestamp to score, 'YYYY-MM-DD HH:MM:SS' (default: end of the data)")
@@ -69,6 +76,15 @@ def main(argv: list[str] | None = None) -> int:
         from .load_data import load_ercot
 
         print(f"{db.t(settings.ercot_table)}: {load_ercot(db, settings, force=args.force):,} rows")
+    elif args.command == "load-weather":
+        from .load_weather import load_weather
+
+        print(f"{db.t('weather_hourly')}: {load_weather(db, settings, start_date=args.start, end_date=args.end):,} rows")
+    elif args.command == "eia-bench":
+        from .eia_benchmark import run_eia_benchmark
+
+        res = run_eia_benchmark(db, settings, horizon=args.horizon)
+        print(json.dumps(res, indent=2))
     elif args.command == "backtest":
         result = run_backtest(db, settings, n_origins=args.origins, end=parse_ts(args.end) if args.end else None, covariates=args.covariates)
         print(format_report(result))
