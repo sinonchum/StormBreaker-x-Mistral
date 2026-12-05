@@ -42,8 +42,8 @@ ZONES: dict[str, dict] = {
 }
 
 # Quantile levels stored for every forecast step (all are native Timestral levels).
-QUANTILES: tuple[float, ...] = (0.10, 0.25, 0.50, 0.75, 0.90)
-QUANTILE_COLUMNS: tuple[str, ...] = ("q10", "q25", "q50", "q75", "q90")
+QUANTILES: tuple[float, ...] = (0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
+QUANTILE_COLUMNS: tuple[str, ...] = ("q05", "q10", "q25", "q50", "q75", "q90", "q95")
 
 
 @dataclass(frozen=True)

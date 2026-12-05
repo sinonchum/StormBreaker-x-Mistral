@@ -222,7 +222,7 @@ def data_agent(state: RunState, db: Database, s: Settings) -> dict:
                 maxIf({s.col_value}, {s.col_ts} > toDateTime('{origin}', 'UTC') - INTERVAL 7 DAY) AS last_week_peak_mw,
                 count() AS hours
             FROM {t}
-            WHERE {s.col_ts} <= '{origin}' AND isFinite({s.col_value})
+            WHERE {s.col_ts} <= '{origin}'
             GROUP BY id
             ORDER BY id
             """,
@@ -611,9 +611,8 @@ def run_pipeline(
         )
         twin["orchestrator"] = {"model": orchestrator, "llm_used": use_llm and not state.llm_error}
         now = dt.datetime.now(dt.timezone.utc)
-        db.insert_rows("agent_decisions", shared_decision_rows(state, twin, sql=db.sql_log[sql_start:], trace_id=trace_id, cost=cost, created_at=now))
         db.insert_rows(
-            "decision_snapshots",
+            "agent_decisions",
             [
                 {
                     "decision_id": state.decision_id,
@@ -648,56 +647,6 @@ def run_pipeline(
     return twin
 
 
-def shared_decision_rows(state: RunState, twin: dict, sql: list[str], trace_id: str | None, cost: float, created_at: dt.datetime) -> list[dict]:
-    """Rows for the shared `agent_decisions` table (sql/schema.sql): one flat row per prescribed action.
-
-    q50_mw and q90_mw are the zone's forecast peak of the week, recommended_mw is what the action needs
-    to cover the q90. The SQL log and the run cost sit on the first row only, so that sums over the
-    table do not count them once per action.
-    """
-    critic = state.critic
-    flow = critic.get("powerflow") or {}
-    zones = {z["id"]: z for z in twin["zones"]}
-
-    def peak(zone: str, key: str) -> float:
-        values = [h[key] for h in zones.get(zone, {}).get("hours", []) if h.get(key) is not None]
-        return float(max(values)) if values else 0.0
-
-    def width(zone: str) -> float:
-        values = [(h["q90"] - h["q10"]) / max(h["q50"], 1e-3) for h in zones.get(zone, {}).get("hours", [])]
-        return round(100 * max(values), 2) if values else 0.0
-
-    actions = state.actions or [{"zone": "ALL", "type": "none", "mw_q90": 0.0, "rationale": state.final_text or state.summary}]
-    rows = []
-    for i, action in enumerate(actions):
-        zone = action["zone"]
-        rows.append(
-            {
-                "decision_id": state.decision_id,
-                "run_id": state.run_id,
-                "langfuse_trace_id": trace_id or "",
-                "created_at": created_at.strftime("%Y-%m-%d %H:%M:%S"),
-                "zone": zone,
-                "scenario": "week_ahead",
-                "action_type": action["type"],
-                "recommended_mw": float(action.get("mw_q90") or 0.0),
-                "q50_mw": peak(zone, "q50"),
-                "q90_mw": peak(zone, "q90"),
-                "uncertainty_width_pct": width(zone),
-                "critic_status": critic["verdict"],
-                "critic_reason": "; ".join(critic["reasons"]),
-                "pandapower_max_loading_pct": float(flow.get("max_line_loading_pct") or 0.0),
-                "pandapower_min_vm_pu": float(flow.get("min_vm_pu") or 0.0),
-                "pandapower_max_vm_pu": float(flow.get("max_vm_pu") or 0.0),
-                "human_status": "PENDING",
-                "prescription_text": action.get("rationale") or "",
-                "sql_queries": sql if i == 0 else [],
-                "cost_usd": cost if i == 0 else 0.0,
-            }
-        )
-    return rows
-
-
 # ------------------------------------------------------------------------------------------------
 # Reading decisions, human approval and what-if
 # ------------------------------------------------------------------------------------------------
@@ -705,7 +654,7 @@ def load_decision(db: Database, decision_id: str | None = None) -> dict | None:
     """Latest state of a decision (the most recent one when no id is given)."""
     where = f"WHERE decision_id = '{decision_id}'" if decision_id else ""
     rows = db.query(
-        f"SELECT * FROM {db.t('decision_snapshots')} FINAL {where} ORDER BY created_at DESC, decision_id DESC LIMIT 1",
+        f"SELECT * FROM {db.t('agent_decisions')} FINAL {where} ORDER BY created_at DESC, decision_id DESC LIMIT 1",
         label="load_decision",
     )
     return rows[0] if rows else None
@@ -743,12 +692,7 @@ def record_human_decision(db: Database, decision_id: str, status: str, actor: st
         updated_at=now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
     )
     with tracing.trace("human.decision", session_id=decision_id, input={"decision_id": decision_id, "status": status, "actor": actor}):
-        db.insert_rows("decision_snapshots", [updated])
-        # Keep the shared table in step: its rows carry the human status too.
-        db.command(
-            f"ALTER TABLE {db.t('agent_decisions')} UPDATE human_status = '{status}' WHERE decision_id = '{decision_id}' SETTINGS mutations_sync = 1",
-            label="human_status",
-        )
+        db.insert_rows("agent_decisions", [updated])
         if row.get("langfuse_trace_id"):
             lf = tracing.client()
             if lf is not None:

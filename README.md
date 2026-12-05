@@ -9,7 +9,7 @@
 
 **EnergyTwin AI** turns a probabilistic load forecast into an operating plan that has been checked before a person signs it off.
 
-- **Forecast (Timestral).** The 8 zones are forecast together, 168 hours ahead, as quantiles `q10`–`q90`. Every forecast is stored in ClickHouse with `created_at` and the model name, which carries the size.
+- **Forecast (Timestral).** The 8 zones are forecast together, 168 hours ahead, as quantiles `q05`–`q95`. Every forecast is stored in ClickHouse with `made_at` and the model size.
 - **Held-out backtest.** Sixteen weekly windows (summer and winter 2021) against a seasonal-naive baseline, with metrics computed in SQL. Summer WAPE 5.46% against 7.65% for the baseline, winter 12.53% against 19.59%. The misses are listed below.
 - **Agents (Mistral Large 4 orchestrator).**
   - **Data agent:** SQL on ClickHouse for history, each zone's record load and the latest backtest.
@@ -25,7 +25,7 @@
 
 - The pipeline uses **`ercot_hourly`**: hourly load for 8 Texas weather zones, 2004–2021, 1,238,832 rows.
 - The team's ClickHouse Cloud database `energytwin` also holds `wind_farms_hourly` (2,380,986 rows, 337 wind farms, 2019–2020), `solar_1h` (45,254,160 rows, 5,166 US solar plants, 2006) and three small EIA tables (`eia_fuel_mix`, `eia_load`, `eia_gas_prices`). The pipeline does not use them yet. Solar and wind describe other places and years than the Texas load, so they are never subtracted from it (see [Data notes](docs/data-notes.md)).
-- **One table layout.** The pipeline reads and writes the shared tables exactly as defined in [sql/schema.sql](sql/schema.sql): `ercot_hourly`, `forecasts`, `backtest_runs` and `agent_decisions` (one row per prescribed action). [sql/v1_additions.sql](sql/v1_additions.sql) adds, without touching a shared table, `decision_snapshots` (one row per run: the full decision, the twin snapshot and who approved it), the view `forecast_errors` and an empty `weather_hourly`. This has been run on an embedded local ClickHouse (chDB) only, not yet on the cloud database.
+- **Two schemas exist and are not reconciled yet.** [sql/schema.sql](sql/schema.sql) defines the cloud tables (`src/data/clickhouse_client.py` talks to them). The v1 pipeline in `energytwin/` uses [sql/001_schema.sql](sql/001_schema.sql), whose `forecasts`, `backtest_runs` and `agent_decisions` have different columns, and has only been run on an embedded local ClickHouse (chDB).
 
 ## Status of the code (v1, built during the event)
 
@@ -33,8 +33,8 @@ Everything in `energytwin/`, `src/`, `sql/`, `web/` and `tests/` was written on 
 
 | Part | State |
 |---|---|
-| ClickHouse schema: shared `forecasts`, `backtest_runs`, `agent_decisions`, plus `decision_snapshots` and view `forecast_errors` | Working |
-| Timestral forecast of the 8 ERCOT zones, forecast jointly, 168 hours ahead, 5 quantiles stored | Working |
+| ClickHouse schema: `forecasts`, `backtest_runs`, `agent_decisions`, view `forecast_errors` | Working |
+| Timestral forecast of the 8 ERCOT zones, forecast jointly, 168 hours ahead, 7 quantiles stored | Working |
 | Held-out backtest, metrics computed in SQL against a seasonal-naive baseline | Working, results below |
 | Critic: design-peak, forecast-range and backtest checks, plus pandapower AC power flow | Working |
 | Planner and Drafter: maintenance windows, load shifts, extra capacity, each with q50 and q90 figures | Working |
@@ -116,7 +116,7 @@ energytwin.agent_decisions  -->  3D twin  -->  human approves or rejects (record
 ```
 
 - **Forecast.** The 8 zones are one multivariate series, so Timestral forecasts them together. Stored
-  per step: `q10, q25, q50, q75, q90`, with `created_at` and the model name (which carries the size).
+  per step: `q05, q10, q25, q50, q75, q90, q95`, with `made_at`, model and model size.
 - **Design peak.** We have no capacity data. The limit proxy for a zone is the highest hourly load it
   has served up to the forecast origin. A q90 forecast above it means the week may go beyond anything
   the zone has served before.
@@ -129,7 +129,7 @@ energytwin.agent_decisions  -->  3D twin  -->  human approves or rejects (record
   capacity instead. Each zone gets its lowest-load six-hour window for maintenance. The Critic then
   re-checks the forecast with the plan applied.
 - **Human in the loop.** Approving or rejecting needs a named person and writes a new row to
-  `decision_snapshots` and updates `human_status` in `agent_decisions`. Nothing is sent anywhere else.
+  `agent_decisions`. Nothing is sent anywhere else.
 - **Twin.** `GET /api/twin` returns the latest decision. `POST /api/whatif` moves load between two hours
   of a zone and re-runs the Critic without saving.
 
@@ -185,8 +185,8 @@ energytwin/
   tracing.py     Langfuse wrapper (no-op without keys)
   api.py         FastAPI: twin, what-if, approval, run
 src/data/        client for the ClickHouse Cloud tables
-sql/schema.sql          shared tables (cloud and local)
-sql/v1_additions.sql    decision_snapshots, forecast_errors view, weather_hourly
+sql/schema.sql       cloud tables
+sql/001_schema.sql   tables used by the v1 pipeline
 web/             3D twin (Three.js, no build step)
 tests/           deterministic parts, no network needed
 ```

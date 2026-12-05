@@ -170,23 +170,7 @@ def forecast_zones(
                 records.append(row)
 
         if store:
-            # Shared table layout (sql/schema.sql): the origin is target_ts minus horizon_step hours,
-            # the model size is part of model_name, and the covariates are part of the run_id.
-            db.insert_rows(
-                "forecasts",
-                [
-                    {
-                        "run_id": r["run_id"],
-                        "dataset": r["dataset"],
-                        "series_id": r["series_id"],
-                        "model_name": r["model"],
-                        "horizon_step": r["step"],
-                        "target_ts": r["ts"],
-                        **{name: r[name] for name in QUANTILE_COLUMNS},
-                    }
-                    for r in records
-                ],
-            )
+            db.insert_rows("forecasts", records)
         sp.update(
             output={"zones": zones, "rows": len(records), "seconds": round(seconds, 2), "stored": store},
             metadata={"model_size": s.model_size, "covariates": used, "context_len": int(history.shape[0])},
