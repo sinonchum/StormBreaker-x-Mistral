@@ -23,6 +23,11 @@ body {
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 a { color: var(--accent); }
+a.nav-btn {
+  margin-left: auto; padding: 5px 12px; border: 1px solid #33475c; border-radius: 4px;
+  background: #1c2835; color: var(--text); text-decoration: none; white-space: nowrap;
+}
+a.nav-btn:hover { background: #26374a; }
 h1 { margin: 0; font-size: 15px; white-space: nowrap; }
 h2 { margin: 0; font-size: 14px; }
 h3 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -151,3 +156,25 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .form-grid .row { margin-top: 0; }
 .form-grid input[type="number"] { min-width: 0; }
+
+/* Solar map page */
+body.solar-page { overflow: hidden; }
+body.solar-page header { gap: 10px 14px; }
+.solar-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+#map { height: 100%; min-height: 0; background: #0e151d; }
+header label.row { width: auto; color: var(--text); font-size: 12px; }
+header label.row input { width: auto; }
+#solar-side { min-height: 0; overflow-y: auto; padding: 12px; border-left: 1px solid var(--line); }
+#solar-side .stats { grid-template-columns: 1fr 1fr; }
+#solar-status { margin: 0 0 8px; }
+.seg { display: flex; gap: 6px; }
+.seg button.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+.map-legend { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 12px; }
+.map-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: -1px; }
+.map-legend .plant-tx { background: #f59e0b; }
+.map-legend .plant-us { background: #60a5fa; }
+.map-legend .zone-city { background: #2dd4bf; }
+#state-list, #note-list { padding-left: 16px; }
+#note-list { color: var(--muted); }
+.mapboxgl-popup-content { color: #0b1016; font: 12px/1.4 system-ui, sans-serif; }
+.mapboxgl-popup-content b { display: block; margin-bottom: 2px; }

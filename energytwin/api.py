@@ -6,6 +6,7 @@
     POST /api/run                          start a new agent run and return its twin
     GET  /api/backtest                     latest backtest metrics + worst misses of that run
     GET  /api/health                       clickhouse / timestral / mistral / langfuse: "ok" or a reason
+    GET  /api/solar                        one row per solar plant (lat, lon, capacity) plus ERCOT zone cities
     POST /api/run-scenario                 {zone, scenario} -> run + critic.status, zone q50/q90, SQL, trace, cost
     GET  /api/decisions?limit=             recent decisions (latest state of each)
     POST /api/decisions/{id}/approve       wrapper over /human with status APPROVED
@@ -319,6 +320,64 @@ def get_health() -> dict:
             "timestral_model": s.timestral_model,
             "mistral_enabled": s.mistral_enabled,
             "langfuse_enabled": s.langfuse_enabled,
+        }
+
+
+TEXAS_SOLAR_SUBSETS = ("tx-pv-2006", "tx-east-pv-2006")
+
+
+@app.get("/api/solar")
+def get_solar() -> dict:
+    """One row per solar plant. The hourly table is aggregated here so the map does not read 45M rows."""
+    with _lock:
+        db = database()
+        s = get_settings()
+        rows = db.query(
+            f"""
+            SELECT
+                plant_id,
+                any(subset) AS subset,
+                any(latitude) AS latitude,
+                any(longitude) AS longitude,
+                any(capacity_mw) AS capacity_mw,
+                avg(power_mw) AS mean_power_mw,
+                max(power_mw) AS peak_power_mw
+            FROM {db.t('solar_1h')}
+            GROUP BY plant_id
+            ORDER BY plant_id
+            """,
+            label="solar_plants",
+        )
+        plants = []
+        for row in rows:
+            subset = str(row["subset"])
+            state = subset.split("-", 1)[0].upper()
+            plants.append(
+                {
+                    "id": int(row["plant_id"]),
+                    "subset": subset,
+                    "state": state,
+                    "lat": round(float(row["latitude"]), 4),
+                    "lon": round(float(row["longitude"]), 4),
+                    "capacity_mw": round(float(row["capacity_mw"]), 2),
+                    "mean_power_mw": round(float(row["mean_power_mw"]), 2),
+                    "peak_power_mw": round(float(row["peak_power_mw"]), 2),
+                    "texas": subset in TEXAS_SOLAR_SUBSETS,
+                }
+            )
+        zones = [{"id": zone_id, "name": meta["name"], "lat": meta["lat"], "lon": meta["lon"]} for zone_id, meta in ZONES.items()]
+        return {
+            "source": "NREL Solar Power Data for Integration Studies, hourly, year 2006",
+            "mapbox_token": s.mapbox_token,
+            "zones": zones,
+            "plants": plants,
+            "notes": [
+                "Each dot is one solar plant. Size follows nameplate capacity.",
+                "Texas plants are the tx-pv-2006 and tx-east-pv-2006 subsets. Several plant ids share one coordinate.",
+                "Mean and peak power are the 2006 hourly series, not a live reading and not the same years as the ERCOT load twin.",
+                "Wind farms in this database have no coordinates, so they are not on the map.",
+                "The eight ERCOT markers are representative cities used by the twin, not official weather-zone boundaries or substations.",
+            ],
         }
 
 
