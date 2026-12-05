@@ -188,7 +188,30 @@ def get_health() -> dict:
         except Exception as exc:
             checks["langfuse"] = f"unreachable: {_short(exc)}"
     ok = all(v == "ok" for v in checks.values())
-    return {"status": "ok" if ok else "degraded", **checks}
+    return {"status": "ok" if ok else "degraded", **checks, **_inventory(s)}
+
+
+def _inventory(s) -> dict:
+    """What the store holds (row counts per table) and which models are configured. Nothing on a store error."""
+    try:
+        with _lock:
+            db = database()
+            rows = db.query(
+                f"SELECT name, total_rows FROM system.tables WHERE database = '{db.db}' AND total_rows IS NOT NULL ORDER BY name",
+                label="health_tables",
+            )
+        counts = {r["name"]: int(r["total_rows"]) for r in rows}
+        return {
+            "clickhouse_backend": db.backend,
+            "database": db.db,
+            "total_rows": sum(counts.values()),
+            "tables": counts,
+            "timestral_model": s.timestral_model,
+            "mistral_enabled": s.mistral_enabled,
+            "langfuse_enabled": s.langfuse_enabled,
+        }
+    except Exception:
+        return {}  # the "clickhouse" check above already says why the store is unreachable
 
 
 # Scenario -> forecast origin. Only scenarios that a real stored week backs are accepted.
@@ -295,35 +318,16 @@ def post_reject(decision_id: str, body: HumanActor) -> dict:
     return post_human(decision_id, HumanDecision(status="REJECTED", actor=body.actor, note=body.note))
 
 
-@app.get("/api/health")
-def get_health() -> dict:
-    with _lock:
-        s = get_settings()
-        db = database()
-        rows = db.query(
-            f"""
-            SELECT name, total_rows
-            FROM system.tables
-            WHERE database = '{db.db}' AND total_rows IS NOT NULL
-            ORDER BY name
-            """,
-            label="health_tables",
-        )
-        counts = {r["name"]: int(r["total_rows"]) for r in rows}
-        return {
-            "status": "ok",
-            "clickhouse_backend": db.backend,
-            "database": db.db,
-            "total_rows": sum(counts.values()),
-            "tables": counts,
-            "timestral_model": s.timestral_model,
-            "mistral_enabled": s.mistral_enabled,
-            "langfuse_enabled": s.langfuse_enabled,
-        }
-
-
 @app.get("/api/eia-live")
 def get_eia_live() -> dict:
+    try:
+        return _eia_live()
+    except Exception as exc:
+        # The EIA tables are loaded separately (sql/schema.sql); a store without them is not a server error.
+        raise HTTPException(503, {"error": "EIA tables are not available in this store", "detail": _short(exc)})
+
+
+def _eia_live() -> dict:
     with _lock:
         db = database()
         load_rows = db.query(
