@@ -11,3 +11,4 @@ node_modules/
 dist/
 *.safetensors
 .DS_Store
+.chdb/
