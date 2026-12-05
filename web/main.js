@@ -23,6 +23,7 @@ const state = {
   firstLoad: true,
   planView: false, // week strip: false = the forecast, true = the forecast with the plan's effect marked
   risk: null, // week-level numbers derived from the twin, see weekRisk()
+  planZones: null, // the zones with the plan's actions applied, see applyPlan()
 };
 
 // Tiny DOM builder. API text only ever goes through textContent, never innerHTML.
@@ -39,7 +40,8 @@ function el(tag, props = {}, ...kids) {
   return node;
 }
 
-const zones = () => state.twin?.zones ?? [];
+// The zones on screen: the forecast, or the forecast with the plan applied while "With plan" is on.
+const zones = () => (state.planView && state.planZones) || state.twin?.zones || [];
 const zoneById = (id) => zones().find((z) => z.id === id) ?? null;
 const zone = () => zoneById(state.zoneId) ?? zones()[0] ?? null;
 const refHours = () => zones()[0]?.hours ?? [];
@@ -101,6 +103,7 @@ function applyTwin(twin) {
   }
   state.hour = clamp(state.hour, 0, horizon() - 1);
   state.risk = weekRisk(twin);
+  state.planZones = applyPlan(twin);
   if (!twin.whatif) state.savedRisk = state.risk; // what a test is compared against
   renderAll();
 }
@@ -161,6 +164,41 @@ function weekRisk(twin) {
   return risk;
 }
 
+// The forecast after the plan, computed the way the backend does it (planner.apply_actions and
+// critic.hour_flags): a load shift moves its high-case MW out of the source hours into the target
+// hours on all three quantiles; add_capacity raises the limit for its hours. The two thresholds are
+// the backend defaults (WARN_FRACTION, MAX_RELATIVE_SPREAD).
+const WARN_FRACTION = 0.95, MAX_RELATIVE_SPREAD = 0.35;
+function applyPlan(twin) {
+  const actions = twin.plan?.actions ?? [];
+  return twin.zones.map((z) => {
+    const hours = (z.hours ?? []).map((h) => ({ ...h })), boost = new Array(hours.length).fill(0);
+    const range = (from, to) => {
+      const lo = tsToIdx(from, hours), hi = tsToIdx(to ?? from, hours);
+      return lo == null || hi == null ? [] : Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+    };
+    for (const a of actions) {
+      if (a.zone !== z.id || !isNum(a.mw_q90)) continue;
+      if (a.type === 'shift_load' && a.to_start) {
+        for (const [idx, sign] of [[range(a.start, a.end), -1], [range(a.to_start, a.to_end), 1]]) {
+          for (const i of idx) for (const q of ['q10', 'q50', 'q90']) if (isNum(hours[i][q])) hours[i][q] = Math.max(0, hours[i][q] + sign * a.mw_q90);
+        }
+      } else if (a.type === 'add_capacity') {
+        for (const i of range(a.start, a.end)) boost[i] += a.mw_q90;
+      }
+    }
+    let status = 'ok';
+    hours.forEach((h, i) => {
+      if (!isNum(h.q90) || !isNum(z.design_peak_mw)) return;
+      const limit = z.design_peak_mw + boost[i], spread = (h.q90 - h.q10) / Math.max(h.q50, 1e-9);
+      // The API rounds MW to one decimal, so a shift sized to the exact excess can leave a rounding residue.
+      h.flag = h.q90 > limit + 0.05 ? 'blocked' : h.q90 > WARN_FRACTION * limit || spread > MAX_RELATIVE_SPREAD ? 'warn' : 'ok';
+      if (h.flag === 'blocked' || (h.flag === 'warn' && status === 'ok')) status = h.flag;
+    });
+    return { ...z, hours, status };
+  });
+}
+
 // One status for the whole decision, in plain words. The human decision wins over the Critic's verdict.
 function overallStatus() {
   const t = state.twin, h = t.human ?? {}, verdict = t.critic?.verdict ?? 'UNKNOWN';
@@ -206,17 +244,18 @@ function renderStripFrame() {
   const legend = [sw(STRIP_COLORS.blocked, 'above record (high case)'), sw(STRIP_COLORS.warn, 'within 5% of record, or wide uncertainty'), sw('rgba(132, 160, 190, 0.3)', 'normal')];
   if (state.planView) {
     if (r.resolves) legend.push(sw(STRIP_COLORS.fixed, 'cleared by the plan'));
-    legend.push(sw(STRIP_COLORS.target, 'load moved here', true), sw(STRIP_COLORS.maint, 'maintenance window', true),
-      el('span', { text: 'As checked by the Critic. The 3D view and the chart show the forecast without the plan.' }));
+    legend.push(sw(STRIP_COLORS.target, 'load moved here', true), sw(STRIP_COLORS.maint, 'maintenance window', true));
   } else {
     legend.push(el('span', { text: 'Click a cell to open that zone and hour.' }));
   }
   $('strip-legend').replaceChildren(...legend);
-  $('strip-count').textContent = state.planView && r.resolves
-    ? `${r.overHours} \u2192 0 zone-hours above record`
+  const after = (state.planZones ?? []).reduce((n, z) => n + z.hours.filter((h) => h.flag === 'blocked').length, 0);
+  $('strip-count').textContent = state.planView
+    ? `${r.overHours} \u2192 ${after} zone-hours above record`
     : `${plural(r.overHours, 'zone-hour')} above record`;
   $('view-forecast').setAttribute('aria-pressed', String(!state.planView));
   $('view-plan').setAttribute('aria-pressed', String(state.planView));
+  $('view-note').hidden = !state.planView;
 }
 
 function drawWeekStrip() {
@@ -337,6 +376,28 @@ function renderNow() {
     : 'Backtest not available for this zone.';
   drawZoneChart();
   drawWeekStrip();
+  renderZoneCard();
+}
+
+// A small card that rides on the selected gauge's label in the 3D scene.
+const zoneCard = el('div', { id: 'zone-card' });
+function renderZoneCard() {
+  const z = zone(), h = z?.hours?.[state.hour], host = document.querySelector('#labels .zone-label.selected');
+  if (!z || !h || !host) return void zoneCard.remove();
+  const row = (k, v, cls) => el('div', { class: 'zc-row' }, el('em', { text: k }), el('strong', { class: cls, text: v }));
+  const room = isNum(z.design_peak_mw) && isNum(h.q90) ? z.design_peak_mw - h.q90 : null;
+  const over = z.hours.filter((x) => x.flag === 'blocked').length;
+  const acts = (state.twin.plan?.actions ?? []).filter((a) => a.zone === z.id);
+  const shifts = acts.filter((a) => a.type === 'shift_load').length, other = acts.length - shifts;
+  zoneCard.replaceChildren(...[
+    row('High case', mwText(h.q90)),
+    row('Record load', mwText(z.design_peak_mw)),
+    row(room != null && room < 0 ? 'Above record by' : 'Room left', room == null ? 'n/a' : mwText(Math.abs(room)), room != null && room < 0 ? 'bad' : 'good'),
+    row('Hours above record', `${over} this week`, over ? 'bad' : 'good'),
+    row('Plan', acts.length ? [shifts && plural(shifts, 'shift'), other && plural(other, 'other action')].filter(Boolean).join(', ') : 'no action'),
+    state.planView && el('div', { class: 'zc-note', text: 'with the plan applied' }),
+  ].filter(Boolean));
+  if (zoneCard.parentNode !== host) host.append(zoneCard);
 }
 
 function drawZoneChart() {
@@ -481,8 +542,8 @@ function selectZone(id) {
   if (!zoneById(id)) return;
   state.zoneId = id;
   $('wi-zone').value = id;
+  state.scene?.select(id, true);
   renderNow();
-  state.scene?.select(id);
 }
 
 function setPlaying(on) {
@@ -560,7 +621,7 @@ function wire() {
   strip.addEventListener('pointermove', (e) => { if (!state.twin) return; if (e.buttons & 1) pick(e, false); showStripTip(e); });
   strip.addEventListener('pointerleave', () => { $('strip-tip').hidden = true; });
   new ResizeObserver(drawWeekStrip).observe(strip);
-  const setView = (plan) => { state.planView = plan; renderStripFrame(); drawWeekStrip(); };
+  const setView = (plan) => { state.planView = plan; renderStripFrame(); renderNow(); syncScene(); };
   $('view-forecast').addEventListener('click', () => setView(false));
   $('view-plan').addEventListener('click', () => setView(true));
   $('sum-show').addEventListener('click', () => {
@@ -589,6 +650,7 @@ async function init() {
     .then(({ createScene }) => {
       state.scene = createScene($('scene'), $('labels'), selectZone);
       syncScene();
+      renderZoneCard();
     })
     .catch((err) => {
       console.error(err);

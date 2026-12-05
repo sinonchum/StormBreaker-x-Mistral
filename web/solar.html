@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EnergyTwin AI - Solar plants</title>
+  <link rel="stylesheet" href="style.css">
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.css" rel="stylesheet">
+</head>
+<body class="solar-page">
+  <header>
+    <a class="nav-btn" href="/">Back to twin</a>
+    <h1>Solar plants</h1>
+    <div class="seg" role="group" aria-label="Map extent">
+      <button id="view-texas" type="button" class="active">Texas</button>
+      <button id="view-us" type="button">United States</button>
+    </div>
+    <label class="row" style="margin:0">
+      <input id="show-zones" type="checkbox" checked>
+      ERCOT zone cities
+    </label>
+  </header>
+  <div id="solar-error" class="error" role="alert" hidden></div>
+  <div class="solar-layout">
+    <div id="map"></div>
+    <aside id="solar-side">
+      <p id="solar-status" class="muted">Loading plants from ClickHouse…</p>
+      <div class="stats">
+        <div><span class="k">Plants</span><span class="v" id="n-plants">-</span></div>
+        <div><span class="k">Distinct sites</span><span class="v" id="n-sites">-</span></div>
+        <div><span class="k">Nameplate</span><span class="v" id="n-cap">-</span></div>
+        <div><span class="k">2006 capacity factor</span><span class="v" id="n-cf">-</span></div>
+      </div>
+      <div class="map-legend">
+        <span><i class="plant-tx"></i>Texas solar plant, sized by capacity</span>
+        <span><i class="plant-us"></i>Other US solar plant</span>
+        <span><i class="zone-city"></i>ERCOT weather zone, representative city</span>
+      </div>
+      <h3>Largest states in view</h3>
+      <ul id="state-list"></ul>
+      <h3>About this layer</h3>
+      <ul id="note-list"></ul>
+      <p id="solar-source" class="muted"></p>
+    </aside>
+  </div>
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.js"></script>
+  <script src="solar.js"></script>
+</body>
+</html>

@@ -19,6 +19,7 @@
     <h1><i class="brand-mark" aria-hidden="true"></i>EnergyTwin AI<span class="sub">Texas grid, week ahead</span></h1>
     <div id="meta"></div>
     <span id="mock-badge" class="badge mock" hidden>MOCK DATA</span>
+    <a class="nav-btn" href="solar.html">Solar map</a>
   </header>
 
   <div id="whatif-banner" hidden>
@@ -34,6 +35,7 @@
         <!-- scene.js inserts the WebGL canvas here -->
         <div id="labels"></div>
         <div id="scene-msg" hidden></div>
+        <div id="view-note" class="badge ok" hidden>Showing the week with the plan applied</div>
         <div id="legend">
           <span><i class="dot ok"></i>normal</span>
           <span><i class="dot warn"></i>watch</span>
@@ -49,7 +51,7 @@
           <button id="play" type="button">Play</button>
           <div class="tb-title"><strong>Week at a glance</strong><span id="strip-count" class="muted"></span></div>
           <div class="seg" role="group" aria-label="What the strip shows">
-            <button id="view-forecast" type="button" aria-pressed="true">Forecast</button>
+            <button id="view-forecast" type="button" aria-pressed="true">Without plan</button>
             <button id="view-plan" type="button" aria-pressed="false">With plan</button>
           </div>
           <div id="time-readout">

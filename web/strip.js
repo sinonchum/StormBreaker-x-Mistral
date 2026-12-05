@@ -29,8 +29,10 @@ export function drawStrip(canvas, zones, { hour, zoneId, marks }) {
     const y = r * ROW_PITCH, peak = z.design_peak_mw, zoneMarks = marks?.[z.id];
     (z.hours ?? []).forEach((hr, i) => {
       const x = edge(i), width = edge(i + 1) - x, mark = zoneMarks?.[i];
-      if (hr.flag === 'blocked') {
-        g.fillStyle = mark === 'fixed' ? STRIP_COLORS.fixed : STRIP_COLORS.blocked;
+      if (mark === 'fixed' && hr.flag !== 'blocked') {
+        g.fillStyle = STRIP_COLORS.fixed; // was above record, the plan brings it back under
+      } else if (hr.flag === 'blocked') {
+        g.fillStyle = STRIP_COLORS.blocked;
       } else if (hr.flag === 'warn') {
         g.fillStyle = STRIP_COLORS.warn;
       } else {
