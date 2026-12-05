@@ -26,4 +26,5 @@
 ## Documentation
 
 - [Project Proposal & Architecture](docs/project-proposal.md)
+- [Work Division & Acceptance Testing](docs/work-division-and-acceptance.md)
 - [Track Selection Analysis (EN / FR / ZH)](docs/track-analysis.md)
