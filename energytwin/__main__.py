@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             trace = twin["trace"]
             print(f"\ncost ${trace['cost_usd']}  latency {trace['latency_ms']} ms  trace {trace['langfuse_url'] or trace['langfuse_trace_id'] or 'not traced (no Langfuse keys)'}")
     elif args.command == "status":
-        for table in (settings.ercot_table, "forecasts", "backtest_runs", "agent_decisions"):
+        for table in (settings.ercot_table, "forecasts", "backtest_runs", "agent_decisions", "decision_snapshots"):
             print(f"{db.t(table):<32} {db.query(f'SELECT count() AS n FROM {db.t(table)}')[0]['n']:>12,} rows")
         row = agents.load_decision(db)
         if row:
